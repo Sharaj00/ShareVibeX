@@ -19,6 +19,22 @@ public sealed class SettingsUpdateTests
         var old=new AppSettings();
         await Assert.ThrowsAsync<InvalidOperationException>(()=>SettingsUpdate.SaveAsync(old,old,old with{CaptureHotkey="Alt+F8"},_=>throw new InvalidOperationException("Unavailable shortcut"),_=>throw new Exception("Must not persist"),(_,_)=>throw new Exception("Must not change autostart")));
     }
+    [Theory]
+    [InlineData("Screenshot")] [InlineData("Video")] [InlineData("OCR")]
+    public async Task DirectShortcutChangesApplyAndRollBackWhenPersistenceFails(string mode)
+    {
+        var old=new AppSettings();
+        var next=mode switch
+        {
+            "Video"=>old with{VideoHotkey="F8"},
+            "OCR"=>old with{OcrHotkey="F10"},
+            _=>old with{ScreenshotHotkey="F9"}
+        };
+        var applied=new List<AppSettings>();
+        await Assert.ThrowsAsync<IOException>(()=>SettingsUpdate.SaveAsync(old,old,next,applied.Add,
+            _=>throw new IOException("Cannot save"),(_,_)=>throw new Exception("Must not change startup")));
+        Assert.Equal(new[]{next,old},applied);
+    }
     [Fact]
     public async Task ExplicitAutostartChangeUsesRegistrationTransaction()
     {

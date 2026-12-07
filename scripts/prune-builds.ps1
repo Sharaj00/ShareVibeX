@@ -20,7 +20,7 @@ foreach ($build in $builds) {
     }
     if ($item.PSIsContainer) {
         $backups = Get-ChildItem -LiteralPath $item.FullName -File -Filter 'settings.json.*.bak' | Select-Object -ExpandProperty Name
-        foreach ($name in @('data','tools','settings.json') + @($backups | Where-Object { $_ })) {
+        foreach ($name in @('data','tools','settings.json','diagnostic.log','diagnostic.previous.log') + @($backups | Where-Object { $_ })) {
             $content = Get-Item -LiteralPath (Join-Path $item.FullName $name) -ErrorAction SilentlyContinue
             if (!$content) { continue }
             if ($content.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked portable folder: $($content.FullName)" }

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.18.2 — 2026-12-07
+
+- Freeze the desktop before screenshot region selection and add optional direct shortcuts for screenshot, video and OCR.
+- Keep movable Windows video recording running when live frame acquisition falls behind its schedule. Fill gaps in constant-frame-rate output.
+- Add optional recording startup retries under Capture / Media. Show the terminal recording error and diagnostic log in a separate window.
+
+- Add supported-language dropdowns to the OCR toolbar and settings. Route Russian to the official PP-OCRv5 Cyrillic recognizer and dictionary; install and test the model files required by the selected language.
+
+- Add OCR as a third capture mode, with Copy and Enter/Ctrl+C copying recognized text from the selected region.
+- Add an OCR settings tab with portable model installation, integrity checks, a real recognition readiness test, confidence, line breaks and orientation controls. Recognition uses RapidOcrNet locally with PP-OCRv6 small and an additional Cyrillic recognizer for Russian.
+
+- Encode structured recordings and re-encoded exports at a constant configured frame rate. Repeat frames when the capture input falls behind.
+- Mark the transparent Windows selection overlay as a tool window so Chromium web content can stay visible during live region selection.
+- Log recording failures, unexpected stops, and unhandled exceptions automatically. Keep verbose capture tracing opt-in.
+- Write diagnostic.log beside the Windows launcher. Enable detailed logging in General and view it in the Logs tab.
+- Retain the experimental x86-64 Linux AppImage build in the source tree. Release binaries target Windows x64.
+- Bundle ICU, GStreamer capture plugins, FFmpeg, and PulseAudio client tools in the Linux AppImage.
+
 ## 0.18.1 — 2026-11-06
 
 - Use fixed capture for regions that leave at most two pixels of movement on either axis.

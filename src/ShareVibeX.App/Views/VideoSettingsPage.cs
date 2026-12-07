@@ -156,8 +156,12 @@ public sealed class VideoSettingsPage : UserControl, IDisposable
             Field("Rate / value", qualityControls, Loc.T("Quality range depends on the encoder; lower keeps more detail. VP8 quality also uses a target bitrate. Bitrate: kbps.")),
             Field("Preset", preset), Field("Tune", tune), Field("FPS / cursor", fpsCursor),
             Field("Container", container),animationPanel);
+#if !WINDOWS
+        videoColumn.Children[0].IsVisible=false;
+#endif
+        var audioSources=Enum.GetValues<AudioSource>().Where(value=>OperatingSystem.IsWindows()||value!=AudioSource.DirectShow).ToArray();
         var audioColumn = Panel(
-            Field("Audio source", Choice("Audio source", Enum.GetValues<AudioSource>(), o => o.AudioSource, (o,v) => o with { AudioSource = v })),
+            Field("Audio source", Choice("Audio source", audioSources, o => o.AudioSource, (o,v) => o with { AudioSource = v })),
             Field("Audio encoder", Choice("Audio encoder", Enum.GetValues<AudioEncoder>(), o => o.AudioEncoder, (o,v) => o with { AudioEncoder = v })),
             Field("Bitrate (kbps)", Number("Audio bitrate", 32, 512, o => o.AudioBitrateKbps, (o,v) => o with { AudioBitrateKbps = (int)v })),
             Field("Sample rate", Choice("Audio sample rate", new[] { 44100, 48000 }, o => o.AudioSampleRate, (o,v) => o with { AudioSampleRate = v })),
@@ -171,7 +175,9 @@ public sealed class VideoSettingsPage : UserControl, IDisposable
                 Field("Limit (sec)", Number("Recording duration", 0, 86400, o => (decimal)o.DurationSeconds, (o,v) => o with { DurationSeconds = (double)v }), Loc.T("Zero means stop manually. Custom mode needs output -t $duration$ when positive."))));
         ToolTip.SetTip(command,Loc.T("Example only: 1920 × 1080 at (0, 0); pipe and filename are placeholders."));
         var preview = Panel(previewMode,dimensions,command);
-        var deviceStatus=Ui.Text("Use the Windows default endpoints or refresh to choose active devices. Refresh lists endpoints; only Record starts capture.",12,true);
+        var deviceStatus=Ui.Text(OperatingSystem.IsWindows()
+            ? "Use the Windows default endpoints or refresh to choose active devices. Refresh lists endpoints; only Record starts capture."
+            : "Use the system audio devices or refresh to choose a device.",12,true);
         var playback=DeviceCombo("Playback device",true);
         var microphone=DeviceCombo("Microphone device",false);
         var refreshDevices=Ui.Button(Loc.T("Refresh audio devices"),async()=>
@@ -332,6 +338,9 @@ public sealed class VideoSettingsPage : UserControl, IDisposable
         if(preset.Parent is Control presetRow)presetRow.IsVisible=RecordingValidation.Presets(draft.Encoder).Length>1;
         if(tune.Parent is Control tuneRow)tuneRow.IsVisible=RecordingValidation.Tunes(draft.Encoder).Length>1;
         custom.IsEnabled = custom.IsVisible = draft.UseCustomCommand;
+#if !WINDOWS
+        customMode.IsVisible=draft.UseCustomCommand;
+#endif
         videoQuality.IsVisible = draft.RateControl == VideoRateControl.Quality; videoBitrate.IsVisible = !videoQuality.IsVisible || draft.Encoder==VideoEncoder.Libvpx;
         if(draft.Encoder==VideoEncoder.Libvpx)videoBitrate.IsEnabled=!draft.UseCustomCommand;
         scalePercent.IsEnabled = draft.ScaleMode == ScaleMode.Percentage; divideBy.IsEnabled = draft.ScaleMode == ScaleMode.DivideBy;
@@ -340,7 +349,15 @@ public sealed class VideoSettingsPage : UserControl, IDisposable
         try
         {
             if (numbers.Any(number => number.Value is null)) throw new ArgumentException(Loc.T("Fill all numeric recording fields."));
-            var result = FfmpegCommandBuilder.Build(draft, new(0, 0, 1920, 1080), !draft.IsAnimation && previewMode.SelectedIndex == 1, PreviewOutput(), AudioInput());
+            var region=new ShareVibeX.Core.Capture.PixelRect(0,0,1920,1080);
+            var withAudio=!draft.IsAnimation && previewMode.SelectedIndex==1;
+#if WINDOWS
+            var result = FfmpegCommandBuilder.Build(draft,region,withAudio,PreviewOutput(),AudioInput());
+#else
+            var audio=withAudio?Linux.LinuxRecordingAudio.CommandInput(draft):(null,"1:a:0");
+            var result=FfmpegCommandBuilder.Build(draft,region,withAudio,PreviewOutput(),audio.Item1,
+                videoInput:Linux.LinuxVideoInput.CommandInput(region,draft.FrameRate,"<capture FIFO>"),audioMap:audio.Item2);
+#endif
             dimensions.Text = Loc.F("Example output: {0} × {1} px; odd dimensions are padded, not cropped.",result.Width,result.Height) +
                 (draft.UseCustomCommand ? Loc.T(" Custom filters can change this estimate.") : "");
             command.Text = FfmpegArguments.Display(new[] { draft.FfmpegPath ?? "<auto-detected ffmpeg>" }.Concat(result.Arguments));
@@ -358,13 +375,20 @@ public sealed class VideoSettingsPage : UserControl, IDisposable
     private void UpdateProbeStatus()
     {
         if (tested is null) return;
-        var missing = tested.Capabilities.Missing(draft, !draft.IsAnimation && previewMode.SelectedIndex == 1);
+        var withAudio=!draft.IsAnimation&&previewMode.SelectedIndex==1;
+        var missing = tested.Capabilities.Missing(draft,withAudio);
+#if !WINDOWS
+        missing=missing.Where(value=>value!=Loc.T("gdigrab input")).Concat(
+            withAudio&&!tested.Capabilities.Inputs.Contains("pulse")?["pulse"+Loc.T(" input")]:Array.Empty<string>()).ToArray();
+#endif
         probeStatus.Text = tested.Path + "\n" + tested.Capabilities.Version + "\n" +
             (draft.UseCustomCommand ? Loc.T("Capability query succeeded. Custom templates need separate runtime validation.") :
                 missing.Count == 0 ? Loc.T("Required listed capabilities are present. Hardware initialization and capture are not tested.") : Loc.T("Missing: ") + string.Join(", ", missing));
+#if WINDOWS
         var wgcMissing=tested.Capabilities.MissingVideoSource(ShareVibeX.Core.Capture.CaptureBackend.WindowsGraphicsCapture);
         probeStatus.Text+="\n"+(wgcMissing.Count==0?Loc.T("WGC video prerequisites are listed. Hardware initialization and capture are not tested."):
             Loc.F("WGC video prerequisites missing: {0}.",string.Join(", ",wgcMissing)));
+#endif
     }
     private IReadOnlyList<string> AudioInput() => draft.AudioSource == AudioSource.DirectShow
         ? ["-thread_queue_size", "1024", "-f", "dshow", "-i", "audio=" + (string.IsNullOrWhiteSpace(draft.DirectShowDevice) ? "<selected DirectShow device>" : draft.DirectShowDevice)]
@@ -410,7 +434,7 @@ public sealed class VideoSettingsPage : UserControl, IDisposable
     }
     private static void Populate(ComboBox combo,IEnumerable<RecordingAudioDevice> devices,string? selected)
     {
-        var choices=new List<DeviceChoice>{new(null,Loc.T("Windows default"))};
+        var choices=new List<DeviceChoice>{new(null,Loc.T(OperatingSystem.IsWindows()?"Windows default":"System default"))};
         choices.AddRange(devices.Select(device=>new DeviceChoice(device.Id,device.Name+(device.IsDefault?Loc.T(" (default)"):""))));
         if(!string.IsNullOrEmpty(selected)&&choices.All(c=>c.Id!=selected))choices.Add(new(selected,Loc.T("Saved endpoint (refresh to verify)")));
         combo.ItemsSource=choices;combo.SelectedItem=choices.First(c=>c.Id==selected||c.Id is null&&string.IsNullOrEmpty(selected));

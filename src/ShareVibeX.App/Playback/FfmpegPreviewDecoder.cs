@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Text;
 using ShareVibeX.Core.Playback;
 using ShareVibeX.App.Recording;
+#if WINDOWS
 using ShareVibeX.Platform.Windows;
+#endif
 
 namespace ShareVibeX.App.Playback;
 
@@ -32,7 +34,7 @@ public sealed class FfmpegPreviewDecoderFactory(Func<string?,string>? resolve=nu
 internal sealed class RawPreviewProcess:IAsyncDisposable
 {
     private readonly Process process;
-    private readonly WindowsChildProcessJob? job;
+    private readonly IDisposable? job = null;
     private readonly StringBuilder error=new();
     private readonly Task stderr;
     private int disposed;
@@ -42,7 +44,16 @@ internal sealed class RawPreviewProcess:IAsyncDisposable
     {
         var info=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(var arg in args)info.ArgumentList.Add(arg);process=new(){StartInfo=info};
-        try{if(OperatingSystem.IsWindows())job=new();if(!process.Start())throw new IOException(Loc.T("Could not start the video decoder."));job?.Assign(process.Handle);}
+        try
+        {
+#if WINDOWS
+            var windowsJob=new WindowsChildProcessJob();job=windowsJob;
+#endif
+            if(!process.Start())throw new IOException(Loc.T("Could not start the video decoder."));
+#if WINDOWS
+            windowsJob.Assign(process.Handle);
+#endif
+        }
         catch{try{if(process.Id!=0&&!process.HasExited)process.Kill(true);}catch(InvalidOperationException){}finally{try{job?.Dispose();}finally{process.Dispose();}}throw;}
         stderr=ReadErrorAsync();Exit=ObserveAsync();
     }

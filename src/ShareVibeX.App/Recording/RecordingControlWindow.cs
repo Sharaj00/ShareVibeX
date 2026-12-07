@@ -15,6 +15,9 @@ namespace ShareVibeX.App.Recording;
 
 public sealed class RecordingControlWindow : Window
 {
+    private const string CloseIconPath="M4,6 L6,4 L12,10 L18,4 L20,6 L14,12 L20,18 L18,20 L12,14 L6,20 L4,18 L10,12 Z";
+    private static readonly Geometry CloseIcon=Geometry.Parse(CloseIconPath);
+    private static readonly Geometry DiscardIcon=Geometry.Parse("M3,5 L9,5 L9,3 L15,3 L15,5 L21,5 L21,7 L3,7 Z M6,9 L18,9 L17,21 L7,21 Z");
     private readonly TextBlock heading=Ui.Text("Starting recording…",13);
     private readonly TextBlock metrics=Ui.Text("—",12);
     private readonly TextBlock detail=Ui.Text("",11,true);
@@ -40,8 +43,8 @@ public sealed class RecordingControlWindow : Window
         microphoneButton=new(){Width=CapturePanelStyle.ButtonSize,Height=CapturePanelStyle.ButtonSize,Padding=new Thickness(8),Content=new PathIcon{Data=Geometry.Parse("M9,3 L15,3 L15,14 Q12,18 9,14 Z M5,11 L7,11 L7,15 Q12,22 17,15 L17,11 L19,11 L19,16 Q17,21 13,21 L13,24 L17,24 L17,26 L7,26 L7,24 L11,24 L11,21 Q7,21 5,16 Z"),Width=22,Height=22}};
         CapturePanelStyle.Apply(microphoneButton);AutomationProperties.SetName(microphoneButton,"Microphone");ToolTip.SetTip(microphoneButton,Loc.T("Microphone"));ToolTip.SetShouldUseOverlayLayer(microphoneButton,true);
         microphoneButton.IsCheckedChanged+=(_,_)=>{if(!syncing)_=SwitchMicrophoneAsync(microphoneButton.IsChecked==true);};
-        cancelButton=CreateIcon("Cancel recording","M4,6 L6,4 L12,10 L18,4 L20,6 L14,12 L20,18 L18,20 L12,14 L6,20 L4,18 L10,12 Z",()=>_=ExecuteAsync(true,cancel));
-        closeButton=CreateIcon("Close result","M4,6 L6,4 L12,10 L18,4 L20,6 L14,12 L20,18 L18,20 L12,14 L6,20 L4,18 L10,12 Z",closeResult);
+        cancelButton=CreateIcon("Cancel recording",CloseIconPath,()=>_=ExecuteAsync(true,cancel));
+        closeButton=CreateIcon("Close result",CloseIconPath,closeResult);
         var row=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Spacing=2,Children={stopButton,pauseButton,microphoneButton,cancelButton,closeButton}};
         var content=Ui.Stack(moveGrip,row,metrics,detail);content.Spacing=6;metrics.TextWrapping=TextWrapping.NoWrap;metrics.TextTrimming=TextTrimming.CharacterEllipsis;
         var panel=new Border{Child=content};CapturePanelStyle.Apply(panel);Content=panel;
@@ -102,7 +105,11 @@ public sealed class RecordingControlWindow : Window
     private void UpdateButtons()
     {
         moveGrip.IsVisible=IsRecording()||state==RecordingSessionState.Result;
-        stopButton.IsVisible=IsRecording();cancelButton.IsVisible=IsRecording()||state==RecordingSessionState.Failed;closeButton.IsVisible=!IsRecording();
+        var failed=state==RecordingSessionState.Failed;
+        stopButton.IsVisible=IsRecording();cancelButton.IsVisible=IsRecording()||failed;closeButton.IsVisible=!IsRecording();
+        var cancelName=failed?"Discard recording":"Cancel recording";
+        ((PathIcon)cancelButton.Content!).Data=failed?DiscardIcon:CloseIcon;
+        AutomationProperties.SetName(cancelButton,cancelName);ToolTip.SetTip(cancelButton,Loc.T(cancelName));
         stopButton.IsEnabled=!stopBusy && state!=RecordingSessionState.Finalizing;cancelButton.IsEnabled=!cancelBusy;
         pauseButton.IsVisible=IsRecording() && pauseResume is not null;microphoneButton.IsVisible=IsRecording() && setMicrophone is not null;
         pauseButton.IsEnabled=canPause&&!pauseBusy&&!stopBusy;microphoneButton.IsEnabled=canMicrophone&&microphoneAvailable&&!microphoneBusy&&!stopBusy;
@@ -116,7 +123,7 @@ public sealed class RecordingControlWindow : Window
     private async Task PauseResumeAsync()
     {
         if(disposed||pauseBusy||!canPause||pauseResume is null)return;pauseBusy=true;UpdateButtons();
-        try{await pauseResume();}catch(Exception error){if(!disposed){ReportError(error.Message);}}
+        try{await pauseResume();}catch(Exception error){ReportError(error);}
         finally{pauseBusy=false;if(!disposed)UpdateButtons();}
     }
     private async Task SwitchMicrophoneAsync(bool enabled)
@@ -125,17 +132,23 @@ public sealed class RecordingControlWindow : Window
         if(!canMicrophone||!microphoneAvailable){syncing=true;microphoneButton.IsChecked=microphoneSelected;syncing=false;return;}
         microphoneBusy=true;UpdateButtons();
         try{await setMicrophone(enabled);microphoneSelected=enabled;}
-        catch(Exception error){if(!disposed){syncing=true;microphoneButton.IsChecked=microphoneSelected;syncing=false;ReportError(error.Message);}}
+        catch(Exception error){if(!disposed){syncing=true;microphoneButton.IsChecked=microphoneSelected;syncing=false;}ReportError(error);}
         finally{microphoneBusy=false;if(!disposed)UpdateButtons();}
     }
     private async Task ExecuteAsync(bool cancel,Func<Task> action)
     {
         if(disposed || (cancel?cancelBusy:stopBusy))return;
         if(cancel)cancelBusy=true;else stopBusy=true;UpdateButtons();
-        try{await action();}catch(Exception error){if(!disposed){ReportError(error.Message);}}
+        try{await action();}catch(Exception error){ReportError(error);}
         finally{if(cancel)cancelBusy=false;else stopBusy=false;if(!disposed)UpdateButtons();}
     }
-    private void ReportError(string message){detail.Text=message;detail.IsVisible=false;metrics.Text=Loc.T("Recording action failed\n")+message;ToolTip.SetTip(metrics,message);}
+    private void ReportError(Exception error)
+    {
+        if(error is not OperationCanceledException)DiagnosticLog.Error("Recording action failed: "+error);
+        if(disposed)return;
+        var message=error.Message;
+        detail.Text=message;detail.IsVisible=false;metrics.Text=Loc.T("Recording action failed\n")+message;ToolTip.SetTip(metrics,message);
+    }
     private static Button CreateIcon(string name,string data,Action action)
     {
         var button=Ui.Button("",action);CapturePanelStyle.Apply(button);button.Width=CapturePanelStyle.ButtonSize;button.Height=CapturePanelStyle.ButtonSize;button.Padding=new Thickness(8);

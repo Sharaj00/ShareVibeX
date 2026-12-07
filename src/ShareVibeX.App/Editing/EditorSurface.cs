@@ -21,6 +21,7 @@ public sealed class EditorSurface(CaptureEditorState state,DesktopLayout layout,
     private long lastDetection;private R? clickCandidate;
     private R RegionBounds=>Options.RestrictToActiveMonitor&&ActiveMonitorBounds is {} active&&!active.IsEmpty?active:layout.Bounds;
     public Bitmap? Image { get; set; }
+    public bool UseLocalCoordinates { get; init; }
     public bool IsLiveSelection { get; set; }
     public Action<bool>? Changed { get; set; }
     public Action? Cancel { get; set; }
@@ -36,13 +37,20 @@ public sealed class EditorSurface(CaptureEditorState state,DesktopLayout layout,
     private EditorTool gesture;
 
     protected override void OnInitialized(){base.OnInitialized();Focusable=true;Cursor=new Cursor(StandardCursorType.Cross);}
-    private P Physical(PointerEventArgs e){var point=this.PointToScreen(e.GetPosition(this));return new(point.X,point.Y);}
+    private double PixelScale => UseLocalCoordinates ? monitor.Scale : TopLevel.GetTopLevel(this)?.RenderScaling ?? monitor.Scale;
+    internal P ToCapturePixel(Point point)
+    {
+        if (UseLocalCoordinates)
+            return new(monitor.Bounds.X+(int)Math.Round(point.X*PixelScale),monitor.Bounds.Y+(int)Math.Round(point.Y*PixelScale));
+        var screen=this.PointToScreen(point);return new(screen.X,screen.Y);
+    }
+    private P Physical(PointerEventArgs e)=>ToCapturePixel(e.GetPosition(this));
 
     public override void Render(DrawingContext context)
     {
         base.Render(context);
         if(!IsLiveSelection && Image is null)return;
-        var scale=TopLevel.GetTopLevel(this)?.RenderScaling??monitor.Scale;
+        var scale=PixelScale;
         var source=monitor.Bounds.ToFrameRect(layout.Bounds);
         if(!IsLiveSelection)context.DrawImage(Image!,new Rect(source.X,source.Y,source.Width,source.Height),new Rect(Bounds.Size));
         else context.FillRectangle(Brushes.Transparent,new Rect(Bounds.Size));
@@ -64,7 +72,7 @@ public sealed class EditorSurface(CaptureEditorState state,DesktopLayout layout,
             foreach(var point in new[]{rect.TopLeft,rect.TopRight,rect.BottomLeft,rect.BottomRight,new Point(rect.Center.X,rect.Top),new Point(rect.Center.X,rect.Bottom),new Point(rect.Left,rect.Center.Y),new Point(rect.Right,rect.Center.Y)})
                 context.FillRectangle(Brushes.White,new Rect(point.X-3,point.Y-3,6,6));
         }
-        if(IsLiveSelection&&state.Region.IsEmpty&&state.HoverRegion is {} hovered)
+        if(state.HoverRegion is {} hovered && state.CursorPosition is {} hoverPoint && CanDetectRegion(hoverPoint))
             context.DrawRectangle(null,new Pen(Brush.Parse("#78D3FF"),1/scale),Local(hovered.Intersect(monitor.Bounds),scale));
         if(Options.ScreenCrosshair&&state.CursorPosition is {} cross)
         {
@@ -98,6 +106,8 @@ public sealed class EditorSurface(CaptureEditorState state,DesktopLayout layout,
         }
     }
     private Rect Local(R rect,double scale)=>new((rect.X-monitor.Bounds.X)/scale,(rect.Y-monitor.Bounds.Y)/scale,rect.Width/scale,rect.Height/scale);
+    private bool CanDetectRegion(P point)=>Options.DetectWindows && DetectRegion is not null &&
+        (state.Region.IsEmpty || !IsLiveSelection && !state.MoveModifier && state.Tool==EditorTool.Region && !Contains(state.Region,point,(int)(8*PixelScale)));
     private static bool Contains(R rect,P point,int padding=0)=>point.X>=rect.X-padding && point.Y>=rect.Y-padding && point.X<=rect.Right+padding && point.Y<=rect.Bottom+padding;
 
     public Func<P,bool>? PickColor {get;init;}
@@ -110,19 +120,20 @@ public sealed class EditorSurface(CaptureEditorState state,DesktopLayout layout,
         if(PickColor?.Invoke(Physical(e))==true){e.Handled=true;return;}
         BeforePointerDown?.Invoke();
         Focus();var p=Physical(e);if(IsLiveSelection||state.Tool==EditorTool.Region)p=SelectionRules.ClampPoint(p,RegionBounds);
-        if(IsLiveSelection&&state.Region.IsEmpty&&Options.DetectWindows&&DetectRegion is not null)
+        var detect=CanDetectRegion(p) && (state.Region.IsEmpty || !e.KeyModifiers.HasFlag(KeyModifiers.Control));
+        if(detect)
         {
             lastDetection=System.Diagnostics.Stopwatch.GetTimestamp();
-            try{state.HoverRegion=DetectRegion(p,Options.DetectControls)?.Intersect(RegionBounds);}catch{state.HoverRegion=null;}
+            try{state.HoverRegion=DetectRegion!(p,Options.DetectControls)?.Intersect(RegionBounds);}catch{state.HoverRegion=null;}
         }
-        clickCandidate=IsLiveSelection&&state.Region.IsEmpty&&state.HoverRegion is {} hovered&&Contains(hovered,p)?hovered:null;state.HoverRegion=null;state.CursorPosition=p;origin=p;stroke.Clear();stroke.Add(p);originalAnnotation=null;edge=0;moveRegion=false;originalRegion=state.Region;
+        clickCandidate=detect&&state.HoverRegion is {} hovered&&Contains(hovered,p)?hovered:null;state.HoverRegion=null;state.CursorPosition=p;origin=p;stroke.Clear();stroke.Add(p);originalAnnotation=null;edge=0;moveRegion=false;originalRegion=state.Region;
         if(IsLiveSelection || state.Region.IsEmpty)state.Tool=EditorTool.Region;
         gesture=!IsLiveSelection && !state.Region.IsEmpty && e.KeyModifiers.HasFlag(KeyModifiers.Control)?EditorTool.Select:state.Tool;
         state.IsDrawing=true;
         if(gesture!=EditorTool.Select)state.SelectedId=null;
         if(gesture==EditorTool.Region)
         {
-            var margin=(int)(8*(TopLevel.GetTopLevel(this)?.RenderScaling??1));
+            var margin=(int)(8*PixelScale);
             if(!state.Region.IsEmpty && Contains(state.Region,p,margin))
             {
                 if(Math.Abs(p.X-state.Region.X)<=margin)edge|=1;
@@ -151,11 +162,15 @@ public sealed class EditorSurface(CaptureEditorState state,DesktopLayout layout,
         var p=Physical(e);state.CursorPosition=p;
         if(origin is not {} from)
         {
-            if(IsLiveSelection&&state.Region.IsEmpty&&Options.DetectWindows&&DetectRegion is not null&&System.Diagnostics.Stopwatch.GetElapsedTime(lastDetection).TotalMilliseconds>=33)
+            if(CanDetectRegion(p))
             {
-                lastDetection=System.Diagnostics.Stopwatch.GetTimestamp();
-                try{state.HoverRegion=DetectRegion(p,Options.DetectControls)?.Intersect(RegionBounds);}catch{state.HoverRegion=null;}
+                if(System.Diagnostics.Stopwatch.GetElapsedTime(lastDetection).TotalMilliseconds>=33)
+                {
+                    lastDetection=System.Diagnostics.Stopwatch.GetTimestamp();
+                    try{state.HoverRegion=DetectRegion!(p,Options.DetectControls)?.Intersect(RegionBounds);}catch{state.HoverRegion=null;}
+                }
             }
+            else state.HoverRegion=null;
             if(Options.ScreenCrosshair||Options.CenterCrosshair||Options.DetectWindows)Changed?.Invoke(false);
             return;
         }
@@ -189,7 +204,7 @@ public sealed class EditorSurface(CaptureEditorState state,DesktopLayout layout,
     {
         if(origin is null)return;
         OnPointerMoved(e);var from=origin.Value;
-        if(IsLiveSelection&&clickCandidate is {} candidate)
+        if(clickCandidate is {} candidate)
         {var point=Physical(e);if(Math.Abs(point.X-from.X)<=3&&Math.Abs(point.Y-from.Y)<=3)state.Region=candidate.Intersect(RegionBounds);}
         clickCandidate=null;origin=null;state.IsDrawing=false;e.Pointer.Capture(null);
         if(gesture==EditorTool.Text)

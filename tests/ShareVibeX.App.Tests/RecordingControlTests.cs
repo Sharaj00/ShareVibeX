@@ -163,12 +163,14 @@ public sealed class RecordingControlTests(UiTestFixture ui)
         return Task.CompletedTask;
     });
     [Fact]
-    public Task FailedCleanupKeepsCancelAvailableForRetry()=>ui.Run(()=>
+    public Task FailedCleanupKeepsDistinctDiscardAndCloseActions()=>ui.Run(()=>
     {
         var window=new RecordingControlWindow(()=>Task.CompletedTask,()=>Task.CompletedTask,()=>{});
         window.Update(RecordingSessionState.Failed,RecordingProgress.Empty,10,10,"Retained recording");
-        var cancel=window.GetLogicalDescendants().OfType<Button>().Single(b=>AutomationProperties.GetName(b)=="Cancel recording");
-        Assert.True(cancel.IsVisible);Assert.True(cancel.IsEnabled);window.Dismiss();return Task.CompletedTask;
+        var buttons=window.GetLogicalDescendants().OfType<Button>().Where(b=>b.IsVisible).ToArray();
+        Assert.Equal(new[]{"Discard recording","Close result"},buttons.Select(AutomationProperties.GetName));
+        Assert.NotEqual(((PathIcon)buttons[0].Content!).Data!.Bounds,((PathIcon)buttons[1].Content!).Data!.Bounds);
+        Assert.True(buttons[0].IsEnabled);window.Dismiss();return Task.CompletedTask;
     });
 }
 

@@ -27,7 +27,9 @@ public sealed class RecordingPreviewWindow:Window
     private readonly WrapPanel actions=new(){Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};
     private readonly Button previousFrame,nextFrame;
     private bool timelineHovered,keyboardTimeline;private int outputRate;
+#if WINDOWS
     private R region;private MonitorInfo? panelMonitor;
+#endif
     public Border TimelineOverlay {get;}=new(){IsVisible=false,VerticalAlignment=VerticalAlignment.Bottom,Background=Brushes.Transparent,Padding=new Thickness(8),CornerRadius=new CornerRadius(6)};
     private Button? keepButton;private bool controlHeld;private Button discardButton=null!;
     private readonly Button play;
@@ -36,6 +38,9 @@ public sealed class RecordingPreviewWindow:Window
     private readonly List<Button> editButtons=[];
     private readonly TextBlock selectionText=Ui.Text("",12),exportStatus=Ui.Text("",12);
     private readonly StackPanel closePrompt=new(){Spacing=6,IsVisible=false};
+#if !WINDOWS
+    private Button? continueEditing;
+#endif
     private VideoExportSession? exports;private RecordingWorkspace? workspace;
     private Func<string,CancellationToken,Task>? publish;private Func<Task<string?>>? pickSave;
     private Task actionTask=Task.CompletedTask;private CancellationTokenSource? actionCancellation;
@@ -56,7 +61,7 @@ public sealed class RecordingPreviewWindow:Window
         time.Height=18;AutomationProperties.SetName(time,"Video time");Title=Loc.T("ShareVibeX · Preview");WindowDecorations=WindowDecorations.None;CanResize=false;ShowInTaskbar=false;Topmost=true;Background=Brushes.Black;
         message.HorizontalAlignment=HorizontalAlignment.Center;message.VerticalAlignment=VerticalAlignment.Center;
                 TimelineOverlay.Child=Range;time.Foreground=Brushes.White;selectionText.Foreground=Brushes.White;
-        Content=new Grid{Children={image,message,TimelineOverlay}};
+        var video=new Grid{Children={image,message,TimelineOverlay}};
         PointerEntered+=(_,_)=>SetTimelineHovered(true);PointerExited+=(_,_)=>SetTimelineHovered(false);
         Range.GotFocus+=(_,_)=>UpdateTimelineVisibility();Range.LostFocus+=(_,_)=>UpdateTimelineVisibility();Range.Changed+=()=>{UpdateSelection();UpdateTimelineVisibility();};
         Playback=new(decoder,audio,PresentAsync);Playback.Changed+=PlaybackChanged;
@@ -66,21 +71,53 @@ public sealed class RecordingPreviewWindow:Window
         previousFrame=CreateIcon("Previous frame","M16,4 L16,20 L20,20 L20,4 Z M14,5 L2,12 L14,19 Z",()=>Observe(StepFrameAsync(-1)));
         nextFrame=CreateIcon("Next frame","M4,4 L4,20 L8,20 L8,4 Z M10,5 L22,12 L10,19 Z",()=>Observe(StepFrameAsync(1)));
         actions.Children.Add(previousFrame);actions.Children.Add(play);actions.Children.Add(nextFrame);actions.Children.Add(close);
+        stripBody.Children.Add(actions);stripBody.Children.Add(time);
+        var panel=new Border{Child=new ScrollViewer{Content=stripBody}};CapturePanelStyle.Apply(panel);
+#if WINDOWS
+        Content=video;
         ControlStrip=new Window{Title=Loc.T("ShareVibeX · Playback"),WindowDecorations=WindowDecorations.None,CanResize=false,Width=470,Height=90,ShowInTaskbar=false,Topmost=true};
-        CapturePanelStyle.Apply(ControlStrip);stripBody.Children.Add(actions);stripBody.Children.Add(time);
-        var panel=new Border{Child=new ScrollViewer{Content=stripBody}};CapturePanelStyle.Apply(panel);ControlStrip.Content=panel;        timer.Tick+=(_,_)=>Refresh();
-        Closing+=OnClosing;ControlStrip.Closing+=OnClosing;        void Modifier(bool held)=>SetControlModifier(held);
+        CapturePanelStyle.Apply(ControlStrip);ControlStrip.Content=panel;
+#else
+        ControlStrip=this;
+        WindowDecorations=WindowDecorations.Full;CanResize=true;ShowInTaskbar=true;Topmost=false;
+        var body=new Grid{RowDefinitions=new("*,Auto"),Children={video,panel}};Grid.SetRow(panel,1);Content=body;
+#endif
+        timer.Tick+=(_,_)=>Refresh();
+        Closing+=OnClosing;        void Modifier(bool held)=>SetControlModifier(held);
         void Keys(object? sender,KeyEventArgs e){Modifier(e.KeyModifiers.HasFlag(KeyModifiers.Control));if(e.Key==Key.Z&&controlHeld){actionCancellation?.Cancel();e.Handled=true;}}
-        KeyDown+=Keys;ControlStrip.KeyDown+=Keys;KeyUp+=(_,e)=>Modifier(e.KeyModifiers.HasFlag(KeyModifiers.Control));ControlStrip.KeyUp+=(_,e)=>Modifier(e.KeyModifiers.HasFlag(KeyModifiers.Control));Deactivated+=(_,_)=>Modifier(false);ControlStrip.Deactivated+=(_,_)=>Modifier(false);
-        KeyDown+=(_,e)=>{if(e.Key==Key.Tab){keyboardTimeline=true;TimelineOverlay.IsVisible=true;Range.Focus();e.Handled=true;}else if(e.Key==Key.Escape){Observe(RequestCloseAsync());e.Handled=true;}else if(e.Key==Key.Space){Observe(ToggleAsync());e.Handled=true;}};
+        KeyDown+=Keys;KeyUp+=(_,e)=>Modifier(e.KeyModifiers.HasFlag(KeyModifiers.Control));Deactivated+=(_,_)=>Modifier(false);
+        if(ControlStrip!=this){ControlStrip.Closing+=OnClosing;ControlStrip.KeyDown+=Keys;ControlStrip.KeyUp+=(_,e)=>Modifier(e.KeyModifiers.HasFlag(KeyModifiers.Control));ControlStrip.Deactivated+=(_,_)=>Modifier(false);}
+        KeyDown+=(_,e)=>
+        {
+#if !WINDOWS
+            if(closePrompt.IsVisible)
+            {
+                if(e.Key==Key.Escape){ResolveClose(ClosePreviewChoice.Continue);e.Handled=true;}
+                return;
+            }
+#endif
+            if(e.Key==Key.Tab){keyboardTimeline=true;TimelineOverlay.IsVisible=true;Range.Focus();e.Handled=true;}
+            else if(e.Key==Key.Escape){Observe(RequestCloseAsync());e.Handled=true;}
+            else if(e.Key==Key.Space){Observe(ToggleAsync());e.Handled=true;}
+        };
     }
     public async Task OpenAsync(PreviewMedia media,R region,IReadOnlyList<MonitorInfo> monitors,CancellationToken token)
     {
-        this.region=region;outputRate=media.FrameRate;Range.Reset(Math.Max(1,(long)Math.Round((media.Duration?.TotalSeconds??0)*outputRate)));
+        outputRate=media.FrameRate;Range.Reset(Math.Max(1,(long)Math.Round((media.Duration?.TotalSeconds??0)*outputRate)));
+#if WINDOWS
+        this.region=region;
         var placement=PreviewWindowPlacement.ForRegion(region,monitors);panelMonitor=placement.Monitor;Position=placement.Position;Width=placement.Size.Width;Height=placement.Size.Height;
         Opened+=(_,_)=>{Width=region.Width/RenderScaling;Height=region.Height/RenderScaling;Position=placement.Position;};
         ControlStrip.Width=Math.Min(12*(CapturePanelStyle.ButtonSize+4)+16,placement.Monitor.Bounds.Width/placement.Monitor.Scale);
-        LayoutControls();        Show();ControlStrip.Show();timer.Start();
+        LayoutControls();Show();ControlStrip.Show();
+#else
+        var screen=Screens.Primary;
+        var workWidth=(screen?.WorkingArea.Width??1280)/(screen?.Scaling??1);
+        var workHeight=(screen?.WorkingArea.Height??720)/(screen?.Scaling??1);
+        Width=Math.Min(960,Math.Max(320,workWidth-60));Height=Math.Min(720,Math.Max(300,workHeight-80));
+        Show();
+#endif
+        timer.Start();
         try
         {
             token.ThrowIfCancellationRequested();
@@ -146,7 +183,11 @@ public sealed class RecordingPreviewWindow:Window
         closePrompt.Children.Add(Ui.Text("Save this video before closing?",13));var choices=new WrapPanel();
         choices.Children.Add(CreateIcon("Save and close","M3,3 L18,3 L21,6 L21,21 L3,21 Z M7,4 L7,10 L17,10 L17,4 Z M7,14 L7,20 L17,20 L17,14 Z",()=>ResolveClose(ClosePreviewChoice.Save)));
         choices.Children.Add(CreateIcon("Discard recording","M5,7 L19,7 L18,21 L6,21 Z M3,3 L21,3 L21,5 L3,5 Z",()=>ResolveClose(ClosePreviewChoice.Discard)));
-        choices.Children.Add(CreateIcon("Continue editing","M10,3 L3,10 L10,17 L10,12 C18,12 20,16 20,20 L22,20 C22,12 17,8 10,8 Z",()=>ResolveClose(ClosePreviewChoice.Continue)));
+        var continueButton=CreateIcon("Continue editing","M10,3 L3,10 L10,17 L10,12 C18,12 20,16 20,20 L22,20 C22,12 17,8 10,8 Z",()=>ResolveClose(ClosePreviewChoice.Continue));
+        choices.Children.Add(continueButton);
+#if !WINDOWS
+        continueEditing=continueButton;
+#endif
         closePrompt.Children.Add(choices);stripBody.Children.Add(closePrompt);UpdateSelection();
     }
     private void UpdateSelection()
@@ -246,11 +287,13 @@ public sealed class RecordingPreviewWindow:Window
     private void UpdateTimelineVisibility()=>TimelineOverlay.IsVisible=timelineHovered||Range.IsDragging||keyboardTimeline&&Range.IsKeyboardFocusWithin;
     private void LayoutControls()
     {
+#if WINDOWS
         if(panelMonitor is not {} monitor)return;
         stripBody.Measure(new Size(Math.Max(1,ControlStrip.Width-16),double.PositiveInfinity));
         ControlStrip.Height=Math.Min(monitor.Bounds.Height/monitor.Scale,Math.Max(56,Math.Ceiling(stripBody.DesiredSize.Height+16)));
         var position=OverlayToolbarLayout.Place(new Rect((region.X-monitor.Bounds.X)/monitor.Scale,(region.Y-monitor.Bounds.Y)/monitor.Scale,region.Width/monitor.Scale,region.Height/monitor.Scale),new Size(ControlStrip.Width,Math.Min(monitor.Bounds.Height/monitor.Scale,Math.Max(56,Math.Ceiling(stripBody.DesiredSize.Height+16)+(time.IsVisible?0:24)))),new Size(monitor.Bounds.Width/monitor.Scale,monitor.Bounds.Height/monitor.Scale));
         ControlStrip.Position=new(monitor.Bounds.X+(int)Math.Round(position.X*monitor.Scale),monitor.Bounds.Y+(int)Math.Round(position.Y*monitor.Scale));
+#endif
     }
     private void OnClosing(object? sender,WindowClosingEventArgs args){if(!dismiss){args.Cancel=true;Observe(RequestCloseAsync());}}
     public async Task DiscardVideoAsync(){actionCancellation?.Cancel();try{await actionTask;}catch{}cleanupOnClose=true;await ClosePreviewAsync();}
@@ -267,6 +310,9 @@ public sealed class RecordingPreviewWindow:Window
             if(exports?.HasUnexportedChanges==true)
             {
                 closeChoice=new(TaskCreationOptions.RunContinuationsAsynchronously);closePrompt.IsVisible=true;LayoutControls();Refresh();
+#if !WINDOWS
+                Dispatcher.UIThread.Post(()=>continueEditing?.Focus(),DispatcherPriority.Input);
+#endif
                 var choice=await closeChoice.Task;closeChoice=null;closePrompt.IsVisible=false;LayoutControls();Refresh();
                 if(choice==ClosePreviewChoice.Continue)return false;
                 if(choice==ClosePreviewChoice.Save){await SaveVideoCoreAsync(true);if(exports.HasUnexportedChanges)return false;}
@@ -293,7 +339,7 @@ public sealed class RecordingPreviewWindow:Window
         finally
         {
             if(!cleanupOnClose||closeTask is not null)
-            {dismiss=true;Playback.Changed-=PlaybackChanged;image.Source=null;bitmap?.Dispose();bitmap=null;ControlStrip.Close();Close();}
+            {dismiss=true;Playback.Changed-=PlaybackChanged;image.Source=null;bitmap?.Dispose();bitmap=null;if(ControlStrip!=this)ControlStrip.Close();Close();}
         }
     }
     private static Button CreateIcon(string name,string path,Action action)

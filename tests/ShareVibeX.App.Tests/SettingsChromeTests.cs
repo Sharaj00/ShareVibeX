@@ -60,6 +60,7 @@ public sealed class SettingsChromeTests(UiTestFixture ui)
             }
             var checks=window.GetVisualDescendants().OfType<CheckBox>().ToArray();
             Assert.Null(checks.Single(c=>AutomationProperties.GetName(c)=="Play completion sound").Content);
+            CheckFits(checks.Single(c=>AutomationProperties.GetName(c)==Loc.T("Diagnostic mode")));
             CheckFits(window.GetVisualDescendants().OfType<ComboBox>().Single(c=>AutomationProperties.GetName(c)=="Notification middle action"));
             CheckFits(window.GetVisualDescendants().OfType<ComboBox>().Single(c=>AutomationProperties.GetName(c)=="Tray middle click"));
             navigation.SelectedIndex=1;window.UpdateLayout();

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ShareVibeX
+Comment=Capture, annotate and record the desktop
+Exec=ShareVibeX
+Icon=sharevibex
+Terminal=false
+Categories=Graphics;
+StartupWMClass=ShareVibeX.App

@@ -15,6 +15,7 @@ public sealed class PortableSettingsTests : IDisposable
         var settings = await new PortableSettingsStore(directory).LoadAsync();
         Assert.Equal(ThemeMode.System, settings.Theme);
         Assert.Equal("PrintScreen",settings.CaptureHotkey);
+        Assert.Empty(settings.ScreenshotHotkey);Assert.Empty(settings.VideoHotkey);Assert.Empty(settings.OcrHotkey);
         Assert.Equal(ShareVibeX.Core.Capture.CaptureBackend.Gdi,settings.CaptureBackend);
         Assert.True(settings.SelectionDefaults.DetectWindows);
         Assert.True(settings.SelectionDefaults.DetectControls);
@@ -24,6 +25,24 @@ public sealed class PortableSettingsTests : IDisposable
         Assert.False(File.Exists(FilePath));
     }
 
+    [Fact]
+    public async Task LegacySettingsGetDirectShortcutDefaultsAndCustomKeysRoundTrip()
+    {
+        Directory.CreateDirectory(directory);
+        const string legacy="{\"SchemaVersion\":2,\"CaptureHotkey\":\"Alt+F8\"}";
+        await File.WriteAllTextAsync(FilePath,legacy);
+        var store=new PortableSettingsStore(directory);
+        var loaded=await store.LoadAsync();
+        Assert.Equal("Alt+F8",loaded.CaptureHotkey);
+        Assert.Empty(loaded.ScreenshotHotkey);
+        Assert.Empty(loaded.VideoHotkey);
+        Assert.Empty(loaded.OcrHotkey);
+        Assert.Equal(legacy,await File.ReadAllTextAsync(FilePath));
+        var custom=loaded with{ScreenshotHotkey="F9",VideoHotkey="F10",OcrHotkey="F11"};
+        await store.SaveAsync(custom);Assert.Equal(custom,await store.LoadAsync());
+        var cleared=custom with{ScreenshotHotkey="",VideoHotkey="",OcrHotkey=""};
+        await store.SaveAsync(cleared);Assert.Equal(cleared,await store.LoadAsync());
+    }
     [Fact]
     public async Task RootSettingsTakePriorityAndKeepTheLegacyFile()
     {

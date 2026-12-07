@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+
+name=${0##*/}
+tools=$(dirname -- "$(readlink -f -- "$0")")
+native="$tools/../native"
+export LD_LIBRARY_PATH="$native/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+if [ "$name" = sharevibex-capture ]; then
+    export GST_PLUGIN_SYSTEM_PATH_1_0="$native/gstreamer"
+    export GST_PLUGIN_PATH_1_0=
+    export GST_PLUGIN_SCANNER_1_0="$native/bin/gst-plugin-scanner"
+    export PIPEWIRE_MODULE_DIR="$native/pipewire"
+    export PIPEWIRE_CONFIG_DIR="$native/pipewire-config"
+    export SPA_PLUGIN_DIR="$native/spa"
+    cache="${XDG_CACHE_HOME:-"$HOME/.cache"}/sharevibex"
+    if mkdir -p -- "$cache" 2>/dev/null; then
+        export GST_REGISTRY_1_0="$cache/gstreamer-x86_64.bin"
+    else
+        export GST_REGISTRY_1_0=/dev/null
+        export GST_REGISTRY_UPDATE=no
+    fi
+fi
+exec "$native/bin/$name" "$@"

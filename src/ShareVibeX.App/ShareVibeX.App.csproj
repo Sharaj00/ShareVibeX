@@ -6,17 +6,33 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
-    <Version>0.18.1</Version>
+    <Version>0.18.2</Version>
     <ApplicationIcon>Assets/app.ico</ApplicationIcon>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(ShareVibeXLinux)' == 'true'">
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ApplicationManifest />
+    <ApplicationIcon />
+  </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="RapidOcrNet" ExcludeAssets="build" />
+    <InternalsVisibleTo Include="ShareVibeX.App.Tests" />
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="Avalonia.Controls.ColorPicker" />
     <ProjectReference Include="../ShareVibeX.Core/ShareVibeX.Core.csproj" />
-    <ProjectReference Include="../ShareVibeX.Platform.Windows/ShareVibeX.Platform.Windows.csproj" />
+    <ProjectReference Include="../ShareVibeX.Platform.Windows/ShareVibeX.Platform.Windows.csproj" Condition="'$(ShareVibeXLinux)' != 'true'" />
     <AvaloniaResource Include="Assets/**" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ShareVibeXLinux)' == 'true'">
+    <PackageReference Include="Avalonia.Wayland" />
+    <RuntimeHostConfigurationOption Include="System.Globalization.AppLocalIcu" Value="$(AppLocalIcuVersion)" Condition="'$(AppLocalIcuVersion)' != ''" />
+    <Compile Remove="CompositionRoot.cs;Capture/DesktopCapturePresentation.cs;Capture/WindowsClipboardImageData.cs;Notifications/CompletionNotificationService.cs;Notifications/CompletionToastWindow.cs;Recording/RecordingControlPresenter.cs;Recording/RecordingControlWindow.cs;Recording/RecordingRegionFrame.cs;Startup/StartupSettingsTransaction.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ShareVibeXLinux)' != 'true'">
+    <Compile Remove="Linux/**/*.cs" />
   </ItemGroup>
   <Target Name="CreatePortableLauncher" AfterTargets="Publish" Condition="'$(PortableLauncherPath)' != ''">
     <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"

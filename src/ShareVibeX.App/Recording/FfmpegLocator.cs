@@ -15,6 +15,7 @@ public static class FfmpegLocator
         }
         var name = OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg";
         var candidates = new List<string>();
+        if (OperatingSystem.IsLinux()) candidates.Add(Path.Combine(AppContext.BaseDirectory, "tools", name));
         foreach (var directory in (searchPath ?? Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
         {
             if (string.IsNullOrWhiteSpace(directory)) continue;

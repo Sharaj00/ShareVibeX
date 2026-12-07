@@ -39,7 +39,7 @@ No FFmpeg is bundled or installed by ShareVibeX. Actual codec/hardware availabil
 
 1. In Endfield borderless fullscreen, press the capture shortcut and check that the live selector appears without minimizing the game. Drag a region and copy it.
 2. In an exclusive Direct3D game, including at a resolution below desktop native, press the shortcut. Confirm the game stays active and the clipboard contains the monitor image. This path has no interactive selection.
-3. For failures, start ShareVibeX with --diagnostics. Check data/diagnostic.log for shortcut delivery, diversion to the shortcut editor or recording, request rejection, selection, and the exclusive fullscreen path. For Endfield, press the shortcut first in the focused game and then after opening Start. Verify normal desktop region capture separately.
+3. For detailed traces, enable Diagnostic mode in General. Check the Logs tab or diagnostic.log beside the launcher for shortcut delivery, diversion to the shortcut editor or recording, request rejection, selection, and the exclusive fullscreen path. For Endfield, press the shortcut first in the focused game and then after opening Start. Verify normal desktop region capture separately.
 
 ### Exclusive overlay feasibility
 

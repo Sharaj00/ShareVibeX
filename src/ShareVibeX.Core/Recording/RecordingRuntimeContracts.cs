@@ -13,13 +13,20 @@ public sealed record RecordingRequest(RecordingOptions Options, PixelRect Region
 public interface IMovableRecordingVideo : IAsyncDisposable
 {
     IReadOnlyList<string> Arguments { get; }
+    bool CanMove => true;
     Task Completion { get; }
     void Move(PixelRect region);
 }
 public sealed record RecordingResult(bool Success, string? OutputPath, string? PartialPath, string? Error);
 public sealed record CapturePanelPlacement(PixelPoint Position,double Width,double Height);
 public sealed record RecordingStartRequest(RecordingOptions Options,PixelRect Region,RecordingSourceChoices Sources)
-{public CapturePanelPlacement? ToolbarPlacement {get;init;} public int CountdownSeconds {get;init;} public ShareVibeX.Core.Settings.SelectionOptions? OutlineOptions {get;init;} public MonitorInfo? MovableMonitor {get;init;}}
+{
+    public CapturePanelPlacement? ToolbarPlacement {get;init;}
+    public int CountdownSeconds {get;init;}
+    public bool RetryStartup {get;init;}
+    public ShareVibeX.Core.Settings.SelectionOptions? OutlineOptions {get;init;}
+    public MonitorInfo? MovableMonitor {get;init;}
+}
 public sealed record RecordingProgress(TimeSpan? Duration, long? TotalBytes,long? Frames=null,bool IsEstimated=false)
 {
     public static RecordingProgress Empty { get; } = new(null, null);

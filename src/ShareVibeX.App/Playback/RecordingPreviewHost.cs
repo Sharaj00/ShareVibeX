@@ -3,7 +3,9 @@ using ShareVibeX.Core.Playback;
 using ShareVibeX.App.Export;
 using ShareVibeX.App.Recording;
 using ShareVibeX.Core.Recording;
+#if WINDOWS
 using ShareVibeX.Platform.Windows;
+#endif
 using R=ShareVibeX.Core.Capture.PixelRect;
 
 namespace ShareVibeX.App.Playback;
@@ -35,7 +37,11 @@ public sealed class RecordingPreviewHost(IPreviewDecoderFactory decoders,IPrevie
         if(workspace is not null&&options is not null)
         {
             exports=new VideoExportSession(media,options,workspace,Path.Combine(ShareVibeX.Core.IO.PortablePaths.BaseDirectory,"data","clipboard"),new VideoRenderer(new FfmpegRecordingProcessFactory()));
+#if WINDOWS
             created.ConfigureExport(exports,workspace,(path,ct)=>WindowsFileClipboard.PublishAsync(created.ControlStrip.TryGetPlatformHandle()?.Handle??0,path,ct));
+#else
+            created.ConfigureExport(exports,workspace,(path,ct)=>Linux.LinuxClipboard.CopyFileAsync(created.ControlStrip,path,ct));
+#endif
         }
         created.Closed+=(_,_)=>{if(ReferenceEquals(window,created)){window=null;Closed?.Invoke();}};
         try{if(exports is not null){await exports.RestoreAsync(token);media=exports.CurrentMedia;created.Range.Reset(exports.Timeline.FrameCount);}await created.OpenAsync(media,region,monitors,token);}

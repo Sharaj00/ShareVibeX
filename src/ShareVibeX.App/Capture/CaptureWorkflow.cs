@@ -39,7 +39,7 @@ public sealed class CaptureWorkflow(CaptureCoordinator coordinator, IDesktopCapt
             await presentation.ShowResultAsync(coordinator.Session!, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception error) { DiagnosticLog.Write("Capture failed: " + error); presentation.ShowError(error.Message); }
+        catch (Exception error) { DiagnosticLog.Error("Capture failed: " + error); presentation.ShowError(error.Message); }
         finally
         {
             coordinator.EndSession();
@@ -47,7 +47,7 @@ public sealed class CaptureWorkflow(CaptureCoordinator coordinator, IDesktopCapt
             try{presentation.Restore();}
             catch(Exception error)
             {
-                DiagnosticLog.Write("Capture cleanup failed: "+error);
+                DiagnosticLog.Error("Capture cleanup failed: "+error);
                 presentation.ShowError(Loc.T("Capture finished, but restoring an application window failed: ")+error.Message);
             }
         }

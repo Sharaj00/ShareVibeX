@@ -15,6 +15,48 @@ namespace ShareVibeX.App.Tests;
 [Collection("Avalonia UI")]
 public sealed class SettingsSaveTests(UiTestFixture ui)
 {
+    [Fact]
+    public Task DiagnosticModeSavesAndShowsTheLogTab()=>ui.Run(async()=>
+    {
+        using var saved=new SemaphoreSlim(0);
+        var root=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        var store=new PortableSettingsStore(root);
+        var previous=DiagnosticLog.DirectoryPath;
+        var fluent=new Avalonia.Themes.Fluent.FluentTheme();
+        Application.Current!.Styles.Add(fluent);
+        var window=new SettingsWindow(new AppSettings(),async value=>{await store.SaveAsync(value);saved.Release();},_=>{});
+        try
+        {
+            DiagnosticLog.DirectoryPath=root;
+            DiagnosticLog.Error("diagnostic fixture");
+            window.Show();window.UpdateLayout();
+            var navigation=window.GetVisualDescendants().OfType<TabControl>().Single(c=>AutomationProperties.GetName(c)=="Settings sections");
+            var toggle=window.GetVisualDescendants().OfType<CheckBox>().Single(c=>AutomationProperties.GetName(c)==Loc.T("Diagnostic mode"));
+            Assert.Equal(4,navigation.Items.Count);
+            toggle.IsChecked=true;
+            Assert.True(await saved.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.True((await store.LoadAsync()).DiagnosticMode);
+            Assert.Equal(Loc.T("Logs"),Assert.IsType<TabItem>(navigation.Items[4]).Header);
+            navigation.SelectedIndex=4;
+            window.UpdateLayout();
+            var log=window.GetVisualDescendants().OfType<TextBox>().Single(c=>AutomationProperties.GetName(c)==Loc.T("Diagnostic log"));
+            Assert.True(log.IsReadOnly);
+            Assert.Contains("diagnostic fixture",log.Text);
+            navigation.SelectedIndex=0;
+            toggle.IsChecked=false;
+            Assert.True(await saved.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.False((await store.LoadAsync()).DiagnosticMode);
+            Assert.Equal(4,navigation.Items.Count);
+        }
+        finally
+        {
+            window.Close();
+            Application.Current!.Styles.Remove(fluent);
+            DiagnosticLog.DirectoryPath=previous;
+            if(Directory.Exists(root))Directory.Delete(root,true);
+        }
+    });
+
     [Theory]
     [InlineData(false,"Ctrl+C")]
     [InlineData(true,"Alt+F8")]
@@ -28,7 +70,8 @@ public sealed class SettingsSaveTests(UiTestFixture ui)
         {
             window.Show();
             window.UpdateLayout();
-            var change=window.GetVisualDescendants().OfType<Button>()
+            var (_,menu)=CaptureShortcutSettingsTests.OpenHotkeys(window);
+            var change=menu.GetVisualDescendants().OfType<Button>()
                 .Single(control=>AutomationProperties.GetName(control)==Loc.T("Change shortcut"));
             Assert.Equal("Alt+F8",change.Content);
             change.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -57,6 +100,9 @@ public sealed class SettingsSaveTests(UiTestFixture ui)
             window.Show();
             window.GetVisualDescendants().OfType<TabControl>().Single(control=>AutomationProperties.GetName(control)=="Settings sections").SelectedIndex=1;
             window.UpdateLayout();
+            var retry=window.GetVisualDescendants().OfType<CheckBox>().Single(control=>AutomationProperties.GetName(control)=="Retry recording startup");
+            Assert.False(retry.IsChecked);
+            retry.IsChecked=true;
             var fps=window.GetVisualDescendants().OfType<NumericUpDown>().Single(control=>AutomationProperties.GetName(control)=="Frame rate");
             Assert.False(fps.ShowButtonSpinner);
             var point=fps.TranslatePoint(new Avalonia.Point(fps.Bounds.Width/2,fps.Bounds.Height/2),window)!.Value;
@@ -65,6 +111,7 @@ public sealed class SettingsSaveTests(UiTestFixture ui)
             sections.SelectedIndex=0;
             var result=await saved.Task.WaitAsync(TimeSpan.FromSeconds(3));
             Assert.Equal(settings.RecordingDefaults.FrameRate+1,result.RecordingDefaults.FrameRate);
+            Assert.True(result.RetryRecordingStartup);
             sections.SelectedIndex=1;window.UpdateLayout();
             Assert.Equal((decimal)result.RecordingDefaults.FrameRate,fps.Value);Assert.Equal(72,result.ImageQuality);
             Assert.Equal(ImageFormat.Webp,result.ImageFormat);Assert.Equal("Alt+F8",result.CaptureHotkey);Assert.Equal(ThemeMode.Contrast,result.Theme);
@@ -108,7 +155,7 @@ public sealed class SettingsSaveTests(UiTestFixture ui)
         {
             window.Show();window.UpdateLayout();
             var sections=window.GetVisualDescendants().OfType<TabControl>().Single(c=>AutomationProperties.GetName(c)=="Settings sections");
-            Assert.Equal(3,sections.ItemCount);
+            Assert.Equal(4,sections.ItemCount);
             var enabled=window.GetVisualDescendants().OfType<CheckBox>().Single(c=>AutomationProperties.GetName(c)=="Enable capture history");
             Assert.False(enabled.IsChecked);enabled.IsChecked=true;
             var folder=window.GetVisualDescendants().OfType<TextBox>().Single(c=>AutomationProperties.GetName(c)=="Output folder");

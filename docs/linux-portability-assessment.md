@@ -1,6 +1,6 @@
 # Linux portability assessment
 
-Source inventory as of 0.10.2. This is a boundary assessment for the existing roadmap, not a Linux implementation or runtime-support claim. Windows remains the only implemented capture platform. No new dependency or Linux package is introduced.
+Historical source inventory from version 0.10.2. For the Linux AppImage, current capabilities, and verification checklist, see [LINUX.md](../LINUX.md).
 
 ## Reusable parts and current boundaries
 

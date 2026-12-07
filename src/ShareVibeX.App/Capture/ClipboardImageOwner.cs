@@ -2,7 +2,9 @@ using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Media.Imaging;
 using ShareVibeX.Core.Capture;
+#if WINDOWS
 using ShareVibeX.Platform.Windows;
+#endif
 
 namespace ShareVibeX.App.Capture;
 
@@ -20,6 +22,7 @@ public sealed class ClipboardImageOwner : IDisposable
 
     public async Task CopyAsync(TopLevel owner, CapturedFrame frame)
     {
+#if WINDOWS
         if (OperatingSystem.IsWindows())
         {
             var handle = owner.TryGetPlatformHandle()?.Handle ?? 0;
@@ -29,6 +32,7 @@ public sealed class ClipboardImageOwner : IDisposable
             retained = null;
             return;
         }
+#endif
         var clipboard = owner.Clipboard ?? throw new InvalidOperationException(Loc.T("The clipboard is unavailable. Try again."));
         await CopyAsync(new PlatformClipboard(clipboard),frame);
     }

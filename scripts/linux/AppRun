@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+
+appdir=$(dirname -- "$(readlink -f -- "$0")")
+if [ -z "${SHAREVIBEX_HOME:-}" ]; then
+    if [ -n "${APPIMAGE:-}" ]; then
+        portable="$(dirname -- "$APPIMAGE")/ShareVibeX-portable"
+        if mkdir -p -- "$portable" 2>/dev/null && [ -w "$portable" ]; then
+            SHAREVIBEX_HOME=$portable
+        fi
+    fi
+    if [ -z "${SHAREVIBEX_HOME:-}" ]; then
+        config=${XDG_CONFIG_HOME:-"$HOME/.config"}
+        case "$config" in /*) ;; *) config="$HOME/.config";; esac
+        SHAREVIBEX_HOME="$config/sharevibex"
+    fi
+fi
+case "$SHAREVIBEX_HOME" in
+    /*) ;;
+    *) echo 'SHAREVIBEX_HOME must be an absolute directory.' >&2; exit 1 ;;
+esac
+export SHAREVIBEX_HOME
+exec "$appdir/usr/lib/sharevibex/ShareVibeX.App" "$@"

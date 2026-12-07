@@ -8,22 +8,43 @@ using ShareVibeX.Core.Platform;
 
 namespace ShareVibeX.App.Views;
 
-internal sealed class HotkeyEditor : StackPanel
+internal sealed class HotkeyEditor : Grid
 {
     private readonly Button change;
+    private readonly Button? clear;
+    private readonly bool allowEmpty;
 
     private bool listening;
     public event Action? ShortcutChanged;
     public string Shortcut { get; private set; }
 
-    public HotkeyEditor(string shortcut)
+    public HotkeyEditor(string shortcut, string name = "Change shortcut", bool allowEmpty = false)
     {
-        Shortcut = shortcut;
-        change = Ui.Button(shortcut, ToggleListening);
-        AutomationProperties.SetName(change, Loc.T("Change shortcut"));
-        ToolTip.SetTip(change, Loc.T("Change shortcut"));
+        this.allowEmpty = allowEmpty;
+        ColumnDefinitions = new("*,Auto"); ColumnSpacing = 4;
+        Shortcut = shortcut ?? "";
+        change = Ui.Button(Shortcut.Length == 0 ? "Not assigned" : Shortcut, ToggleListening);
+        change.Padding = new Avalonia.Thickness(10,6);
+        change.MinHeight = 36; change.FontSize = 13;
+        change.HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+        change.VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center;
+        change.ContentTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((text,_) =>
+            new TextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap, TextAlignment = Avalonia.Media.TextAlignment.Center });
+        AutomationProperties.SetName(change, Loc.T(name));
+        ToolTip.SetTip(change, Loc.T(name));
 
         Children.Add(change);
+        if (allowEmpty)
+        {
+            clear = Ui.Button("×", ClearShortcut);
+            clear.Padding = new Avalonia.Thickness(6, 4);
+            clear.Width = 30; clear.MinHeight = 36; clear.FontSize = 14;
+            clear.IsEnabled = Shortcut.Length > 0;
+            AutomationProperties.SetName(clear, Loc.T("Clear shortcut"));
+            AutomationProperties.SetAutomationId(clear, name + ".Clear");
+            ToolTip.SetTip(clear, Loc.T("Clear shortcut"));
+            SetColumn(clear, 1); Children.Add(clear);
+        }
         change.LostFocus += (_, _) => Cancel();
         change.AddHandler(KeyDownEvent, CaptureKey, RoutingStrategies.Tunnel);
         change.AddHandler(KeyUpEvent, (_, e) =>
@@ -43,7 +64,16 @@ internal sealed class HotkeyEditor : StackPanel
     public void Cancel()
     {
         listening = false;
-        change.Content = Shortcut;
+        change.Content = Shortcut.Length == 0 ? Loc.T("Not assigned") : Shortcut;
+        if (clear is not null) clear.IsEnabled = Shortcut.Length > 0;
+    }
+
+    private void ClearShortcut()
+    {
+        if (!allowEmpty) return;
+        var previous = Shortcut;
+        Shortcut = ""; Cancel();
+        if (previous.Length > 0) ShortcutChanged?.Invoke();
     }
 
     public bool TryCaptureRegisteredShortcut(string shortcut)
@@ -61,6 +91,7 @@ internal sealed class HotkeyEditor : StackPanel
         if (!listening || e.Key == Key.Tab) return;
         e.Handled = true;
         if (e.Key == Key.Escape) { Cancel(); return; }
+        if (allowEmpty && (e.Key is Key.Back or Key.Delete)) { ClearShortcut(); return; }
         uint modifiers = 0;
         if (e.KeyModifiers.HasFlag(KeyModifiers.Alt)) modifiers |= 1;
         if (e.KeyModifiers.HasFlag(KeyModifiers.Control)) modifiers |= 2;

@@ -7,6 +7,7 @@ using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using ShareVibeX.App.Capture;
 using ShareVibeX.App.Editing;
+using ShareVibeX.App.Recording;
 using ShareVibeX.Core.Capture;
 using ShareVibeX.Core.Platform;
 using ShareVibeX.Core.Settings;
@@ -60,8 +61,27 @@ public sealed class LiveOverlayIntegrationTests(UiTestFixture ui)
     [Fact]
     public Task RecordingStartupFailureRestoresLiveRegionForRetry() => ui.Run(async () =>
     {
-        using var test=new Harness((_,_)=>throw new IOException("encoder unavailable"));
+        var opened=new TaskCompletionSource<RecordingErrorWindow>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler=Window.WindowOpenedEvent.AddClassHandler<RecordingErrorWindow>((window,_)=>opened.TrySetResult(window));
+        using var test=new Harness((request,_)=>
+        {
+            Assert.True(request.RetryStartup);
+            throw new IOException("encoder unavailable");
+        },settings:new AppSettings{RetryRecordingStartup=true});
         var running=test.Start();test.SelectRegion();test.Click("Video");test.Click("Record");
+        var errorWindow=await opened.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var restored=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        test.Window.PropertyChanged+=(_,args)=>{if(args.Property==Visual.IsVisibleProperty&&test.Window.IsVisible)restored.TrySetResult();};
+        try
+        {
+            Assert.False(test.Window.IsVisible);
+            Assert.Contains(errorWindow.GetLogicalDescendants().OfType<TextBox>(),
+                control=>control.IsReadOnly&&control.Text=="encoder unavailable");
+            Assert.Contains(errorWindow.GetLogicalDescendants().OfType<TextBox>(),
+                control=>control.IsReadOnly&&Avalonia.Automation.AutomationProperties.GetName(control)=="Diagnostic log");
+        }
+        finally{errorWindow.Close();}
+        await restored.Task.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.True(test.Window.IsVisible);Assert.True(test.Surface.IsLiveSelection);
         Assert.Contains("encoder unavailable",test.Window.GetVisualDescendants().OfType<CaptureModeToolbar>().Single().Status.Text);
         test.Window.RaiseEvent(new KeyEventArgs{RoutedEvent=InputElement.KeyDownEvent,Key=Key.Escape});
@@ -119,10 +139,12 @@ public sealed class LiveOverlayIntegrationTests(UiTestFixture ui)
         using var test = new Harness(); var running = test.Start(); test.SelectRegion();
         test.Source.Value = 87; test.Click("Edit screenshot");
         Assert.Equal(1, test.Source.Captures); Assert.False(test.Surface.IsLiveSelection); Assert.NotNull(test.Surface.Image);
+        Assert.True(test.Window.GetVisualDescendants().OfType<EditorToolbar>().Single().IsVisible);
         test.Source.Value = 201;
         test.Window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
-        await running.WaitAsync(TimeSpan.FromSeconds(3));
+        var result=await running.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.Equal(1, test.Source.Captures); Assert.Equal(87, test.Copied!.Bgra32[0]);
+        Assert.Equal(new ShareVibeX.Core.Capture.PixelRect(100,150,140,80),result!.Region);
     });
     [Fact]
     public Task EyedropperSamplesTheFrozenFrameWithoutReselectingTheRegion()=>ui.Run(async()=>
@@ -171,6 +193,41 @@ public sealed class LiveOverlayIntegrationTests(UiTestFixture ui)
         test.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
         await running.WaitAsync(TimeSpan.FromSeconds(3)); Assert.NotNull(test.Copied); Assert.Equal(1, test.Source.Captures);
     });
+    [Fact]
+    public Task DirectScreenshotFreezesBeforeShowingSelectionAndExportsTheSameFrame()=>ui.Run(async()=>
+    {
+        using var test=new Harness(initialMode:CaptureInteractionMode.EditingScreenshot);
+        test.Source.Value=76;
+        var running=test.Start();
+        Assert.True(test.Window.IsVisible);Assert.False(test.Surface.IsLiveSelection);
+        Assert.NotNull(test.Surface.Image);Assert.True(test.Source.AllHidden);Assert.Equal(1,test.Source.Captures);
+        Assert.False(test.Window.GetVisualDescendants().OfType<EditorToolbar>().Single().IsVisible);
+        test.Source.Value=199;test.SelectRegion();
+        test.Window.RaiseEvent(new KeyEventArgs{RoutedEvent=InputElement.KeyDownEvent,Key=Key.Enter});
+        Assert.NotNull(await running.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(76,test.Copied!.Bgra32[0]);Assert.Equal(140,test.Copied.Width);Assert.Equal(1,test.Source.Captures);
+    });
+    [Fact]
+    public Task DirectVideoWaitsForRegionAndConfirmationWithoutTakingAScreenshot()=>ui.Run(async()=>
+    {
+        RecordingStartRequest? requested=null;
+        using var test=new Harness((request,_)=>{requested=request;return Task.CompletedTask;},initialMode:CaptureInteractionMode.Video);
+        var running=test.Start();
+        Assert.True(test.Surface.IsLiveSelection);Assert.Null(test.Surface.Image);Assert.Null(requested);
+        test.SelectRegion();Assert.Null(requested);
+        test.Click("Record");Assert.Null(await running.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.NotNull(requested);Assert.Equal(new ShareVibeX.Core.Capture.PixelRect(100,150,140,80),requested.Region);
+        Assert.Equal(0,test.Source.Captures);
+    });
+    [Fact]
+    public Task CancelingDirectScreenshotDoesNotPublishOrCaptureAgain()=>ui.Run(async()=>
+    {
+        using var test=new Harness(initialMode:CaptureInteractionMode.EditingScreenshot);
+        var running=test.Start();
+        test.Window.RaiseEvent(new KeyEventArgs{RoutedEvent=InputElement.KeyDownEvent,Key=Key.Escape});
+        Assert.Null(await running.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Null(test.Copied);Assert.Equal(1,test.Source.Captures);Assert.False(test.Window.IsVisible);
+    });
     private sealed class Harness : IDisposable
     {
         private readonly List<Window> windows = [];
@@ -180,19 +237,19 @@ public sealed class LiveOverlayIntegrationTests(UiTestFixture ui)
         public CapturedFrame? Copied;
         public Window Window => windows.Single();
         public EditorSurface Surface => Window.GetVisualDescendants().OfType<EditorSurface>().Single();
-        public Harness(Func<RecordingStartRequest,CancellationToken,Task>? record=null,bool showActivated=true)
+        public Harness(Func<RecordingStartRequest,CancellationToken,Task>? record=null,bool showActivated=true,CaptureInteractionMode initialMode=CaptureInteractionMode.Choosing,AppSettings? settings=null)
         {
             Source = new Source(windows);
-            controller = new SelectionOverlayController(Source, clipboard, new AppSettings(), (_, frame) => { Copied = frame; return Task.CompletedTask; },
+            controller = new SelectionOverlayController(Source, clipboard, settings??new AppSettings(), (_, frame) => { Copied = frame; return Task.CompletedTask; },
                 _ => { Assert.All(windows, window => Assert.False(window.IsVisible)); return Task.CompletedTask; },
-                () => { var window = new Window(); windows.Add(window); return window; },record:record){ShowActivated=showActivated};
+                () => { var window = new Window(); windows.Add(window); return window; },record:record){ShowActivated=showActivated,InitialMode=initialMode};
         }
         public Task<CaptureSession?> Start() => controller.SelectAsync(DesktopLayout.FromMonitors(Source.GetMonitors()), default);
         public void SelectRegion()
         {
             Window.MouseDown(new Point(100, 150), MouseButton.Left); Window.MouseMove(new Point(240, 230)); Window.MouseUp(new Point(240, 230), MouseButton.Left);
         }
-        public void Click(string text) => Window.GetLogicalDescendants().OfType<Button>().Single(button => Equals(button.Content, text) || Avalonia.Automation.AutomationProperties.GetName(button) == text)
+        public void Click(string text) => Window.GetLogicalDescendants().OfType<Button>().Single(button => button.IsEffectivelyVisible && (Equals(button.Content, text) || Avalonia.Automation.AutomationProperties.GetName(button) == text))
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         public void Dispose() { foreach (var window in windows) window.Close(); clipboard.Dispose(); }
     }

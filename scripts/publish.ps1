@@ -9,7 +9,7 @@ $dotnetCommand = if (Test-Path -LiteralPath $localSdk) { $localSdk } else { (Get
 Push-Location $projectRoot
 try {
     $appProject = 'src/ShareVibeX.App/ShareVibeX.App.csproj'
-    $projectVersion = [string]([xml](Get-Content -LiteralPath $appProject -Raw)).Project.PropertyGroup.Version
+    $projectVersion = ([xml](Get-Content -LiteralPath $appProject -Raw)).SelectSingleNode('/Project/PropertyGroup/Version').InnerText
     if (!$Version) { $Version = $projectVersion }
     if ($Version -ne $projectVersion) { throw "Package version $Version does not match project version $projectVersion." }
     $publishDirectory = Join-Path $projectRoot "dist/ShareVibeX-$Version-win-x64"

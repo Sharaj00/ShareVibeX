@@ -23,7 +23,7 @@ public static class FfmpegCommandBuilder
     private static readonly HashSet<string> CustomOptions = [..ExtraOptions, "-f", "-i", "-framerate", "-offset_x", "-offset_y", "-video_size", "-draw_mouse", "-thread_queue_size", "-rtbufsize", "-probesize", "-analyzeduration", "-c:v", "-c:a", "-b:v", "-b:a", "-crf", "-cq", "-global_quality", "-rc", "-qp_i", "-qp_p", "-preset", "-tune", "-quality", "-ar", "-ac", "-map", "-vf", "-af", "-pix_fmt", "-movflags", "-t"];
     private static readonly HashSet<string> Formats = ["gdigrab", "dshow", "f32le", "s16le", "mp4", "matroska", "webm"];
     public static FfmpegCommand Build(RecordingOptions options, PixelRect region, bool withAudio,
-        string output, IReadOnlyList<string>? audioInput = null,WgcVideoSource? wgcSource=null,IReadOnlyList<string>? videoInput=null)
+        string output, IReadOnlyList<string>? audioInput = null,WgcVideoSource? wgcSource=null,IReadOnlyList<string>? videoInput=null,string audioMap="1:a:0")
     {
         RecordingValidation.Validate(options);
         if(videoInput is not null&&(options.UseCustomCommand||wgcSource is not null))
@@ -39,7 +39,7 @@ public static class FfmpegCommandBuilder
             throw new ArgumentException(Loc.T("Use AAC for MP4 compatibility, or choose Matroska for Opus."));
         if(withAudio && options.AudioEncoder==AudioEncoder.Libopus && options.AudioSampleRate!=48000)
             throw new ArgumentException(Loc.T("Select 48000 Hz output for Opus audio."));
-        var audio = withAudio ? new List<string> { "-map", "1:a:0", "-c:a", options.AudioEncoder == AudioEncoder.Aac ? "aac" : "libopus",
+        var audio = withAudio ? new List<string> { "-map", audioMap, "-c:a", options.AudioEncoder == AudioEncoder.Aac ? "aac" : "libopus",
             "-b:a", $"{options.AudioBitrateKbps}k", "-ar", N(options.AudioSampleRate), "-ac", N(options.AudioChannels) } : ["-an"];
         List<string> arguments = ["-hide_banner", "-y"];
         if (options.UseCustomCommand)
@@ -54,6 +54,7 @@ public static class FfmpegCommandBuilder
             if (withAudio) arguments.AddRange(audioInput!);
             arguments.AddRange(["-map", "0:v:0", "-c:v", options.EncoderName]);
             AddEncoding(arguments, options);
+            AddFrameRate(arguments,options.FrameRate);
             arguments.AddRange(["-vf", options.Encoder==VideoEncoder.Gif ? size.Filter+","+GifPalette(options) : size.Filter]);
             arguments.AddRange(audio);
             AddAdditionalEncoding(arguments,options);
@@ -62,6 +63,8 @@ public static class FfmpegCommandBuilder
         }
         return new(arguments.AsReadOnly(), size.Width, size.Height);
     }
+
+    internal static void AddFrameRate(List<string> args,int fps)=>args.AddRange(["-r",N(fps),"-fps_mode","cfr"]);
 
     internal static void AddAdditionalEncoding(List<string> args,RecordingOptions options)
     {

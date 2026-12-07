@@ -19,6 +19,10 @@ public sealed class RecordingCommandTests
         Assert.Equal(1920, command.Width); Assert.Equal(1080, command.Height);
         AssertPair(command, "-offset_x", "-1920"); AssertPair(command, "-offset_y", "-51");
         AssertPair(command, "-video_size", "1919x1079");
+        AssertPair(command, "-framerate", "30");
+        AssertPair(command, "-r", "30"); AssertPair(command, "-fps_mode", "cfr");
+        var args=command.Arguments.ToList();
+        Assert.True(args.IndexOf("-r")>args.IndexOf("-i"));
         Assert.Contains("-an", command.Arguments); Assert.Equal(Output, command.Arguments.Last());
         Assert.DoesNotContain("-c:a", command.Arguments);
     }

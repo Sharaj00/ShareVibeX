@@ -30,7 +30,7 @@ public sealed class RecordingControlPresenter : IDisposable
     {
         this.service=service;this.monitors=monitors;this.factory=factory??((stop,cancel,close)=>new(stop,cancel,close));this.exclude=exclude;
         this.preview=preview;if(preview is not null)preview.Closed+=PreviewClosed;
-        service.Changed+=Changed;timer.Tick+=async(_,_)=>await RefreshAsync();
+        service.Changed+=Changed;service.Finished+=Finished;timer.Tick+=async(_,_)=>await RefreshAsync();
     }
     public async Task StartAsync(RecordingStartRequest request,CancellationToken token)
     {
@@ -90,7 +90,7 @@ public sealed class RecordingControlPresenter : IDisposable
             if(service.Session.CanMoveRegion)controls.FollowRegion(service.Session.Region,monitor);
             starting=false;Update();timer.Start();
         }
-        catch{frame.Dispose();controls.Dismiss();if(ReferenceEquals(window,controls))window=null;throw;}
+        catch{frame.Dispose();if(ReferenceEquals(window,controls)){controls.Dismiss();window=null;}throw;}
     }
     public void Activate(){if(previewOpened)preview?.Activate();else window?.Activate();}
     public async Task RecoverAsync(ShareVibeX.App.Recovery.RecoverableRecording recording,string? trustedFfmpegPath)
@@ -110,6 +110,16 @@ public sealed class RecordingControlPresenter : IDisposable
     private void Changed()
     {
         if(Dispatcher.UIThread.CheckAccess())Update();else Dispatcher.UIThread.Post(Update);
+    }
+    private void Finished(RecordingSessionOutcome outcome)
+    {
+        if(outcome.Canceled||outcome.Result is not {Success:false})return;
+        void DismissFailedControls()
+        {
+            if(!ReferenceEquals(service.Session.Result,outcome.Result))return;
+            window?.Dismiss();window=null;
+        }
+        if(Dispatcher.UIThread.CheckAccess())DismissFailedControls();else Dispatcher.UIThread.Post(DismissFailedControls);
     }
     private void Update()
     {
@@ -165,22 +175,23 @@ public sealed class RecordingControlPresenter : IDisposable
             if(service.IsActive && !monitors().SequenceEqual(layout))
             {
                 stopReason=Loc.T("The display layout changed. Recording stopped.");
+                DiagnosticLog.Error("Recording stopped because display topology changed.");
                 await service.StopAsync();
-                DiagnosticLog.Write(Loc.T("Recording stopped because display topology changed."));
             }
             Update();
         }
         catch(Exception error)
         {
             stopReason=Loc.T("Recording controls failed: ")+error.Message;
-            try{await service.StopAsync();}catch(Exception stopError){DiagnosticLog.Write(Loc.T("Recording stop failed: ")+stopError.Message);}
-            DiagnosticLog.Write(Loc.T("Recording controls failed: ")+error.Message);Update();
+            DiagnosticLog.Error("Recording controls failed: "+error);
+            try{await service.StopAsync();}catch(Exception stopError){DiagnosticLog.Error("Recording stop failed: "+stopError);}
+            Update();
         }
         finally{refreshing=false;}
     }
     public void Dispose()
     {
-        if(disposed)return;disposed=true;frame.Dispose();timer.Stop();service.Changed-=Changed;window?.Dismiss();window=null;
+        if(disposed)return;disposed=true;frame.Dispose();timer.Stop();service.Changed-=Changed;service.Finished-=Finished;window?.Dismiss();window=null;
         if(preview is not null)preview.Closed-=PreviewClosed;
         previewSetup?.Cancel();_=ObserveCloseAsync();
     }

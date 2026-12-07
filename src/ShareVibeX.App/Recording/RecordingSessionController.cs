@@ -6,7 +6,10 @@ using ShareVibeX.App.Recovery;
 namespace ShareVibeX.App.Recording;
 
 public enum RecordingSessionState { Idle, Starting, Recording, Pausing, Paused, Resuming, Finalizing, Result, Failed }
-public sealed record RecordingSessionOutcome(RecordingWorkspace? Workspace,RecordingResult? Result,bool Canceled);
+public sealed record RecordingSessionOutcome(RecordingWorkspace? Workspace,RecordingResult? Result,bool Canceled)
+{
+    public bool StartupFailed {get;init;}
+}
 
 public sealed class RecordingSessionController
 {
@@ -84,7 +87,7 @@ public sealed class RecordingSessionController
     public event Action<RecordingSessionOutcome>? Finished;
     public int CountdownRemaining {get;private set;}
 
-    public async Task StartAsync(RecordingOptions value,PixelRect region,RecordingSourceChoices sources,CancellationToken token=default,int countdownSeconds=0,CaptureBackend captureBackend=CaptureBackend.Gdi,MonitorInfo? movableMonitor=null)
+    public async Task StartAsync(RecordingOptions value,PixelRect region,RecordingSourceChoices sources,CancellationToken token=default,int countdownSeconds=0,CaptureBackend captureBackend=CaptureBackend.Gdi,MonitorInfo? movableMonitor=null,bool retryStartup=false)
     {
         if(!Enum.IsDefined(captureBackend))throw new ArgumentOutOfRangeException(nameof(captureBackend));
         if(value.IsAnimation)sources=new(false,false);
@@ -93,19 +96,37 @@ public sealed class RecordingSessionController
         {
             if(IsActive||HasPendingResult||canceling is {IsCompleted:false})throw new InvalidOperationException(Loc.T("Close the current recording session before starting another."));
             controlsLifetime?.Dispose();controlsLifetime=new();
-            options=value;this.captureBackend=captureBackend;this.movableMonitor=movableMonitor;EffectiveCaptureBackend=null;CaptureFallbackReason=null;Sources=sources;Region=region;Workspace=null;Result=null;LastError=null;run=null;segments.Clear();Width=Height=0;
+            options=value;this.captureBackend=captureBackend;this.movableMonitor=movableMonitor;EffectiveCaptureBackend=null;CaptureFallbackReason=null;Sources=sources;Region=region;Workspace=null;Result=null;LastError=null;run=null;segmentWorking=null;segments.Clear();Width=Height=0;
             completed=new(TaskCreationOptions.RunContinuationsAsynchronously);discard=requestedStop=published=everAudio=false;stopping=canceling=null;startFinished=startingDone;
             State=RecordingSessionState.Starting;
         }
         using var cancel=CancellationTokenSource.CreateLinkedTokenSource(token,controlsLifetime.Token);lock(gate)startup=cancel;
         using var countdownCancellation=CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
         Task countdown=Task.CompletedTask;
+        string? startupPartial=null;
         Changed?.Invoke();await transition.WaitAsync();
         try
         {
             cancel.Token.ThrowIfCancellationRequested();Workspace=RecordingWorkspace.Create(root,value,region);
             countdown=CountDownAsync(Math.Clamp(countdownSeconds,0,10),countdownCancellation.Token);
-            await StartSegmentAsync(cancel.Token,countdown);
+            var attempts=retryStartup?3:1;
+            for(var attempt=1;;attempt++)
+            {
+                cancel.Token.ThrowIfCancellationRequested();
+                try
+                {
+                    await StartSegmentAsync(cancel.Token,countdown);
+                    break;
+                }
+                catch(Exception error)
+                {
+                    cancel.Token.ThrowIfCancellationRequested();
+                    startupPartial=Failure(error).PartialPath??startupPartial;
+                    LogTermination($"Recording startup attempt {attempt}/{attempts} failed: {error}");
+                    if(attempt==attempts)throw;
+                    await Task.Delay(TimeSpan.FromMilliseconds(350),cancel.Token);
+                }
+            }
             State=RecordingSessionState.Recording;Changed?.Invoke();
         }
         catch(OperationCanceledException)when(cancel.IsCancellationRequested)
@@ -116,7 +137,8 @@ public sealed class RecordingSessionController
         }
         catch(Exception error)
         {
-            var result=Failure(error);await SaveManifestAsync("Failed",result);Complete(result,false);throw;
+            var result=Failure(error) with{PartialPath=startupPartial};
+            await SaveManifestAsync("Failed",result);Complete(result,false,startupFailed:true);throw;
         }
         finally
         {
@@ -253,6 +275,8 @@ public sealed class RecordingSessionController
             if(!ReferenceEquals(run,observed))return;
             if(!await ConsumeRunAsync())return;
             if(discard){Complete(new(false,null,null,Loc.T("Recording canceled.")),true);return;}
+            if(!requestedStop&&options!.DurationSeconds<=0)
+                LogTermination("Recording input ended without a stop request.");
             await FinalizeAsync();
         }
         catch(Exception error){Complete(Failure(error),discard);}
@@ -302,15 +326,19 @@ public sealed class RecordingSessionController
     {
         if(Workspace is null)return;
         try{await Workspace.WriteManifestAsync(state,result,segments:segments,hasAudio:everAudio,currentRegion:Region);}
-        catch(Exception error)when(error is IOException or UnauthorizedAccessException){LastError=Loc.T("Recovery metadata could not be updated: ")+error.Message;DiagnosticLog.Write(LastError);}
+        catch(Exception error)when(error is IOException or UnauthorizedAccessException){LastError=Loc.T("Recovery metadata could not be updated: ")+error.Message;DiagnosticLog.Error(LastError);}
     }
-    private void Complete(RecordingResult result,bool canceled)
+    private void Complete(RecordingResult result,bool canceled,bool startupFailed=false)
     {
         Result=result;if(!canceled)State=result.Success?RecordingSessionState.Result:RecordingSessionState.Failed;
         if(published)return;
         published=true;
-        if(!canceled&&!result.Success)DiagnosticLog.Write("Recording failed: "+result.Error);
-        Changed?.Invoke();Finished?.Invoke(new(Workspace,result,canceled));completed?.TrySetResult(result);
+        if(!canceled&&!result.Success)LogTermination("Recording failed: "+result.Error);
+        Changed?.Invoke();Finished?.Invoke(new(Workspace,result,canceled){StartupFailed=startupFailed});completed?.TrySetResult(result);
+    }
+    private void LogTermination(string reason)
+    {
+        DiagnosticLog.Error($"Recording [{EffectiveCaptureBackend??captureBackend}, {Region.Width}x{Region.Height}, {options?.FrameRate} fps, {options?.Encoder}, audio={Sources.WithAudio}]: {reason}");
     }
     private TimeSpan? MediaDuration(RecordingProgress progress)=>progress.Frames is >0 && options is not null
         ? TimeSpan.FromSeconds(progress.Frames.Value/(double)options.FrameRate):progress.Duration;

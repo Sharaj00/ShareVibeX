@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using ShareVibeX.Core.Recording;
+#if WINDOWS
 using ShareVibeX.Platform.Windows;
+#endif
 
 namespace ShareVibeX.App.Recording;
 
@@ -18,7 +20,7 @@ internal sealed class FfmpegRecordingProcess:IRecordingProcess
     private readonly StringBuilder diagnostics=new();
     private readonly Task stdout,stderr;
     private int stop;
-    private readonly WindowsChildProcessJob? job;
+    private readonly IDisposable? job = null;
     private readonly Action<Process>? terminate;
     private RecordingProgress progressSnapshot=RecordingProgress.Empty;
     public RecordingProgress Progress=>Volatile.Read(ref progressSnapshot);
@@ -33,9 +35,13 @@ internal sealed class FfmpegRecordingProcess:IRecordingProcess
         process=new Process{StartInfo=start};
         try
         {
-            if(OperatingSystem.IsWindows())job=new WindowsChildProcessJob();
+#if WINDOWS
+            var windowsJob=new WindowsChildProcessJob();job=windowsJob;
+#endif
             if(!process.Start())throw new IOException(Loc.T("Could not start FFmpeg."));
-            job?.Assign(process.Handle);
+#if WINDOWS
+            windowsJob.Assign(process.Handle);
+#endif
         }
         catch
         {

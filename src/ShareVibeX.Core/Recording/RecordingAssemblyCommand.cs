@@ -17,7 +17,8 @@ public static class RecordingAssemblyCommand
         if(segments.Count==1&&options.IsAnimation)
         {
             args.AddRange(["-map","0:v:0","-c:v",options.EncoderName]);
-            FfmpegCommandBuilder.AddEncoding(args,options);FfmpegCommandBuilder.AddAdditionalEncoding(args,options);args.Add("-an");
+            FfmpegCommandBuilder.AddEncoding(args,options);
+            FfmpegCommandBuilder.AddFrameRate(args,options.FrameRate);FfmpegCommandBuilder.AddAdditionalEncoding(args,options);args.Add("-an");
         }
         else if(segments.Count==1)
         {
@@ -45,6 +46,7 @@ public static class RecordingAssemblyCommand
             }
             args.AddRange(["-filter_complex",string.Join(';',filters),"-map",video,"-c:v",options.EncoderName]);
             FfmpegCommandBuilder.AddEncoding(args,options);
+            FfmpegCommandBuilder.AddFrameRate(args,options.FrameRate);
             FfmpegCommandBuilder.AddAdditionalEncoding(args,options);
             if(keepAudio)args.AddRange(["-map","[a]","-c:a",options.AudioEncoder==AudioEncoder.Aac?"aac":"libopus","-b:a",options.AudioBitrateKbps+"k","-ar",options.AudioSampleRate.ToString(CultureInfo.InvariantCulture),"-ac",options.AudioChannels.ToString(CultureInfo.InvariantCulture)]);
             else args.Add("-an");

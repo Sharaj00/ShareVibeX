@@ -1,0 +1,18 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2012/06/nuspec.xsd">
+  <metadata>
+    <id>NWayland</id>
+    <version>0.11.0</version>
+    <authors>NWayland</authors>
+    <license type="expression">MIT</license>
+    <licenseUrl>https://licenses.nuget.org/MIT</licenseUrl>
+    <readme>README.md</readme>
+    <projectUrl>https://github.com/kekekeks/NWayland</projectUrl>
+    <description>.NET Wayland bindings</description>
+    <tags>Wayland Bindings</tags>
+    <repository type="git" url="https://github.com/kekekeks/NWayland" commit="2c37c6f84c45e2e0428221b24ff486187e8ae873" />
+    <dependencies>
+      <group targetFramework="net8.0" />
+    </dependencies>
+  </metadata>
+</package>

@@ -27,8 +27,13 @@ public sealed class CaptureHistoryPage:StackPanel,IDisposable
     {
         this.history=history;this.ffmpegPath=ffmpegPath??(()=>null);
         this.open=open??(path=>Process.Start(new ProcessStartInfo(path){UseShellExecute=true}));
-        this.menu=menu??((path,owner,x,y)=>{if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException(Loc.T("Windows file actions are unavailable on this platform."));ShareVibeX.Platform.Windows.WindowsHistoryFileActions.ShowContextMenu(path,owner,x,y);});
-        this.recycle=recycle??((path,owner)=>{if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException(Loc.T("Windows file actions are unavailable on this platform."));return ShareVibeX.Platform.Windows.WindowsHistoryFileActions.RecycleAsync(path,owner);});
+#if WINDOWS
+        this.menu=menu??ShareVibeX.Platform.Windows.WindowsHistoryFileActions.ShowContextMenu;
+        this.recycle=recycle??ShareVibeX.Platform.Windows.WindowsHistoryFileActions.RecycleAsync;
+#else
+        this.menu=menu??((path,_,_,_)=>this.open(Path.GetDirectoryName(path)!));
+        this.recycle=recycle??((path,_)=>Linux.LinuxDesktop.TrashAsync(path));
+#endif
         Spacing=8;
         Children.Add(status);Children.Add(errorText);Children.Add(rows);
     }

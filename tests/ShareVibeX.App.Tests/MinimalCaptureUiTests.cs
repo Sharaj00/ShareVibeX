@@ -12,14 +12,14 @@ namespace ShareVibeX.App.Tests;
 public sealed class MinimalCaptureUiTests(UiTestFixture ui)
 {
     [Fact]
-    public Task ChosenRegionOffersThreeAccessibleVectorIcons() => ui.Run(() =>
+    public Task ChosenRegionOffersThreeModesAndCancelWithAccessibleVectorIcons() => ui.Run(() =>
     {
         var toolbar = new CaptureModeToolbar(() => Task.CompletedTask, () => { }, () => { }, () => { });
         toolbar.Update(new CaptureEditorState { Region = new(0, 0, 140, 80) }, CaptureInteractionMode.Choosing);
         var choosing = (Panel)((StackPanel)toolbar.Child!).Children[0];
         var buttons = choosing.Children.OfType<Button>().ToArray();
-        Assert.Equal(3, buttons.Length);
-        Assert.Equal(new[] { "Edit screenshot", "Video", "Cancel capture" }, buttons.Select(AutomationProperties.GetName));
+        Assert.Equal(4, buttons.Length);
+        Assert.Equal(new[] { "Edit screenshot", "Video", "OCR", "Cancel capture" }, buttons.Select(AutomationProperties.GetName));
         Assert.All(buttons, button => { Assert.IsType<PathIcon>(button.Content); Assert.False(string.IsNullOrWhiteSpace(ToolTip.GetTip(button)?.ToString())); });
     });
     [Fact]

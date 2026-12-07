@@ -4,7 +4,6 @@ using ShareVibeX.Platform.Windows;
 
 namespace ShareVibeX.App.Notifications;
 
-public sealed record CompletionNotice(string Title,string? Path=null,ShareVibeX.Core.Capture.CapturedFrame? PreviewFrame=null,string? FfmpegPath=null,string? FileName=null);
 
 public sealed class CompletionNotificationService:IDisposable
 {

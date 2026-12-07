@@ -28,6 +28,7 @@ public sealed class InlineTextEditor:Border
     private uint color;
     public TextBox Input {get;}
     public R Area {get;private set;}
+    public Func<PointerEventArgs,P>? CapturePoint {get;init;}
 
     public InlineTextEditor(Annotation annotation,R monitor,double scale,Action<Annotation> commit,Action cancel,R? desktopBounds=null)
     {
@@ -60,7 +61,7 @@ public sealed class InlineTextEditor:Border
         },RoutingStrategies.Tunnel);
         ResizeTo(annotation.Bounds);SetColor(color);
     }
-    private P Physical(PointerEventArgs args){var p=this.PointToScreen(args.GetPosition(this));return new(p.X,p.Y);}
+    private P Physical(PointerEventArgs args){if(CapturePoint is not null)return CapturePoint(args);var p=this.PointToScreen(args.GetPosition(this));return new(p.X,p.Y);}
     public void ResizeTo(R requested)
     {
         var width=Math.Clamp(requested.Width,Math.Min(32,desktop.Width),desktop.Width);var height=Math.Clamp(requested.Height,Math.Min(24,desktop.Height),desktop.Height);

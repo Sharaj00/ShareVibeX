@@ -56,25 +56,34 @@ public static class CompositionRoot
         {
             try{if(!recording.HasPendingResult)presentation.RestoreAfterRecording();}catch(Exception error){DiagnosticLog.Write("Recording restore failed: "+error.Message);}
             if(outcome.Canceled)app.ReportStatus(Loc.T("Recording canceled."));
-            else if(outcome.Result is {} result)app.ReportStatus(RecordingService.Describe(result));
+            else if(outcome.Result is {} result)
+            {
+                app.ReportStatus(RecordingService.Describe(result));
+                if(!result.Success&&!outcome.StartupFailed&&!app.IsExiting)
+                {
+                    Task Discard()=>!recording.IsActive&&recording.Session.State==RecordingSessionState.Failed&&
+                        ReferenceEquals(recording.Session.Workspace,outcome.Workspace)?recording.CancelAsync():Task.CompletedTask;
+                    new RecordingErrorWindow(RecordingService.Describe(result),Discard).Show();
+                }
+            }
         });
         app.StopRecording=recording.StopAsync;
         app.PrepareExit=recordingControls.RequestExitAsync;
         var workflow = new CaptureWorkflow(new CaptureCoordinator(),capture,presentation);
-        WindowsGlobalHotkey? hotkey = null;
-        try { hotkey = new WindowsGlobalHotkey(); }
-        catch (Exception error) { app.ReportStatus(error.Message); }
+        var hotkeys = new Startup.CaptureHotkeys(()=>new WindowsGlobalHotkey());
+        var hotkeysInitialized=false;
         var running = false;
-        async void Start()
+        void Start()=>StartMode(CaptureInteractionMode.Choosing);
+        async void StartMode(CaptureInteractionMode mode)
         {
-            if(recording.IsActive){DiagnosticLog.Write("Capture shortcut: stopping active recording");try{await recording.StopAsync();}catch(Exception error){app.ReportStatus(error.Message);}return;}
+            if(recording.IsActive){DiagnosticLog.Write("Capture shortcut: stopping active recording");try{await recording.StopAsync();}catch(Exception error){DiagnosticLog.Error("Shortcut recording stop failed: "+error);app.ReportStatus(error.Message);}return;}
             if(recording.HasPendingResult){DiagnosticLog.Write("Capture shortcut: showing pending recording");recordingControls.Activate();return;}
             if(running||app.IsExiting)
             {
                 DiagnosticLog.Write($"Capture request ignored: running={running}, exiting={app.IsExiting}");
                 return;
             }
-            running = true;
+            running = true;presentation.InitialMode=mode;
             try { do { await workflow.StartAsync(); } while (presentation.RepeatRequested && !app.IsExiting); }
             catch(Exception error){DiagnosticLog.Write("Capture entry failed: "+error);app.ReportStatus(error.Message);}
             finally { running = false; }
@@ -82,16 +91,21 @@ public static class CompositionRoot
         app.CaptureRequested += Start;
         app.SettingsChanged += settings =>
         {
-            hotkey?.Register(settings.CaptureHotkey,() =>
+            Action Trigger(string gesture,CaptureInteractionMode mode)=>()=>
             {
-                DiagnosticLog.Write("Capture: Windows delivered the global shortcut");
-                if (!app.TryCaptureRegisteredShortcut(settings.CaptureHotkey))
-                    Dispatcher.UIThread.Post(Start,DispatcherPriority.Send);
-                else DiagnosticLog.Write("Capture shortcut: captured by the settings shortcut editor");
-            });
+                if(!app.TryCaptureRegisteredShortcut(gesture))
+                    Dispatcher.UIThread.Post(()=>StartMode(mode),DispatcherPriority.Send);
+            };
+            var generic=(settings.CaptureHotkey,Trigger(settings.CaptureHotkey,CaptureInteractionMode.Choosing));
+            // Keep the general capture shortcut available if an optional assignment is unavailable.
+            if(!hotkeysInitialized){hotkeys.Apply(generic);hotkeysInitialized=true;}
+            hotkeys.Apply(generic,
+                (settings.ScreenshotHotkey,Trigger(settings.ScreenshotHotkey,CaptureInteractionMode.EditingScreenshot)),
+                (settings.VideoHotkey,Trigger(settings.VideoHotkey,CaptureInteractionMode.Video)),
+                (settings.OcrHotkey,Trigger(settings.OcrHotkey,CaptureInteractionMode.Ocr)));
         };
         lifetime.ShutdownRequested += (_, _) => workflow.Cancel();
-        lifetime.Exit += (_, _) => { WindowsSelectionTools.ReleaseCursorConstraints();feedback.Dispose();elapsed.Stop();recordingControls.Dispose();workflow.Cancel(); hotkey?.Dispose(); clipboard.Dispose(); };
+        lifetime.Exit += (_, _) => { WindowsSelectionTools.ReleaseCursorConstraints();feedback.Dispose();elapsed.Stop();recordingControls.Dispose();workflow.Cancel(); hotkeys.Dispose(); clipboard.Dispose(); };
     }
 }
 

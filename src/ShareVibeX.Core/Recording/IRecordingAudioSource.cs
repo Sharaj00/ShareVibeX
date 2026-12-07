@@ -7,6 +7,7 @@ public sealed class RecordingAudioConsumerClosedException(string message,Excepti
 public interface IRecordingAudioSource : IAsyncDisposable
 {
     IReadOnlyList<string> Arguments { get; }
+    string StreamMap => "1:a:0";
     Task Completion { get; }
 }
 

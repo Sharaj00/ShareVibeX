@@ -30,7 +30,7 @@ public sealed class WindowsMovableRecordingVideo : IMovableRecordingVideo
         catch{session.Dispose();throw;}
     }
 
-    private WindowsMovableRecordingVideo(PixelRect region,MonitorInfo monitor,RecordingOptions options,CancellationToken token,IWgcRegionSession? wgc)
+    internal WindowsMovableRecordingVideo(PixelRect region,MonitorInfo monitor,RecordingOptions options,CancellationToken token,IWgcRegionSession? wgc)
     {
         this.wgc=wgc;
         initial=region;
@@ -39,7 +39,8 @@ public sealed class WindowsMovableRecordingVideo : IMovableRecordingVideo
         var name="ShareVibeX-video-"+Guid.NewGuid().ToString("N");
         pipe=new(name,PipeDirection.Out,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly,0,65536);
         lifetime=CancellationTokenSource.CreateLinkedTokenSource(token);
-        Arguments=["-thread_queue_size","8","-f","rawvideo","-pixel_format","bgr0","-video_size",$"{region.Width}x{region.Height}",
+        // Timestamp frames by arrival so FFmpeg can fill gaps without shortening the video.
+        Arguments=["-thread_queue_size","8","-use_wallclock_as_timestamps","1","-f","rawvideo","-pixel_format","bgr0","-video_size",$"{region.Width}x{region.Height}",
             "-framerate",options.FrameRate.ToString(CultureInfo.InvariantCulture),"-probesize","32","-analyzeduration","0","-i",@"\\.\pipe\"+name];
         Completion=Task.Factory.StartNew(()=>Pump(options,lifetime.Token),CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
     }
@@ -82,13 +83,16 @@ public sealed class WindowsMovableRecordingVideo : IMovableRecordingVideo
                 if(previous==0||previous==-1)throw new Win32Exception();
             }
             var clock=Stopwatch.StartNew();
-            for(long frame=0;;frame++)
+            var interval=TimeSpan.FromSeconds(1d/options.FrameRate);
+            var due=TimeSpan.Zero;
+            while(true)
             {
                 token.ThrowIfCancellationRequested();
-                var due=TimeSpan.FromSeconds(frame/(double)options.FrameRate);
                 var wait=due-clock.Elapsed;
                 if(wait>TimeSpan.Zero&&token.WaitHandle.WaitOne(wait))token.ThrowIfCancellationRequested();
-                if(clock.Elapsed-due>TimeSpan.FromSeconds(2))throw new IOException(Loc.T("Live video fell behind its frame clock."));
+                var elapsed=clock.Elapsed;
+                due+=interval;
+                if(due<=elapsed)due=elapsed+interval;
                 var region=CurrentRegion();
                 if(wgc is not null)wgc.TryCopyRegion(region,bytes,token);
                 else

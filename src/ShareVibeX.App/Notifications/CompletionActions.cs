@@ -1,6 +1,8 @@
 using ShareVibeX.Core.Settings;
 namespace ShareVibeX.App.Notifications;
 
+public sealed record CompletionNotice(string Title,string? Path=null,ShareVibeX.Core.Capture.CapturedFrame? PreviewFrame=null,string? FfmpegPath=null,string? FileName=null);
+
 public static class CompletionActions
 {
     public static bool Execute(CompletionClickAction action,CompletionNotice notice,Action close,Action<string> open)

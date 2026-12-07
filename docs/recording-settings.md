@@ -1,5 +1,7 @@
 # Recording settings and runtime — 0.5.1
 
+> Historical design and verification notes for version 0.5.1, not a current user guide. Later versions changed recording backends, encoder choices, export behavior, recovery and FFmpeg distribution. See the [README](../README.md), [Linux guide](../LINUX.md), [changelog](../CHANGELOG.md) and [recording verification guide](testing/WGC-video-manual.md) for newer information.
+
 Video starts from the shared live region without a destination picker: Record, Sound, Microphone, Back. Runtime icons are Stop, Pause/Resume, Microphone, Cancel, at the ready toolbar anchor with matching 40px icons, media duration, dimensions, bitrate and stored bytes. A dashed capture outline uses only thin excluded edge windows. Live statistics prefer observed progress/file length; unusable header-only counters fall back to labeled ≈ estimates from scaled output dimensions/fps/quality or configured bitrate. CRF estimates are content-dependent, while finalized size remains actual. Controls are capture-excluded or wholly outside the region; otherwise presentation refuses startup. Stop enters in-place A/V playback, A–B editing and export. Actual capture/encoder/device acceptance is user-owned; see testing/2026-11-03-manual-0.5.1.md.
 
 Settings stays compact: Encoding video/audio columns, Scaling, Devices and command Preview tabs. FFmpeg path/test and additional/custom options stay accessible. Native endpoints enumerate only on explicit Refresh. Settings cannot change while a recording/preview/export owns the session.

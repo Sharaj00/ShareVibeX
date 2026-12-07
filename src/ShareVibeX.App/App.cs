@@ -7,7 +7,9 @@ using ShareVibeX.App.Themes;
 using ShareVibeX.App.Views;
 using ShareVibeX.Core.Settings;
 using ShareVibeX.Core.Recording;
+#if WINDOWS
 using ShareVibeX.Platform.Windows.Recording;
+#endif
 
 namespace ShareVibeX.App;
 
@@ -17,20 +19,23 @@ public sealed partial class App : Application
     private PortableSettingsStore store = null!;
     private SettingsWindow? settingsWindow;
     private IClassicDesktopStyleApplicationLifetime lifetime = null!;
+#if WINDOWS
     private TrayIcon? tray;
     private ShareVibeX.Platform.Windows.WindowsTrayIcon? windowsTray;
     private DispatcherTimer? trayTimer;
+    private NativeMenuItem? stopRecordingMenu,captureMenu;
+    private Window? recordingExitDialog;
+#endif
     private bool exiting;
     private bool settingsReady;
     private bool recordingActive;
     private bool recordingResultPending;
-    private NativeMenuItem? stopRecordingMenu,captureMenu;
-    private Window? recordingExitDialog;
     public Func<Task>? StopRecording {get;set;}
     public Func<Task<bool>>? PrepareExit {get;set;}
     public event Action? CaptureRequested;
     public History.CaptureHistory History {get;private set;}=null!;
     public event Action<AppSettings>? SettingsChanged;
+    internal event Action<string>? StatusChanged;
     public AppSettings Settings => settings;
     public bool IsExiting => exiting;
     private string status = "Ready to capture";
@@ -43,15 +48,17 @@ public sealed partial class App : Application
         {
             lifetime = desktop;
             lifetime.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            var args = Program.Arguments;
             var portable=ShareVibeX.Core.IO.PortablePaths.BaseDirectory;
             store=new PortableSettingsStore(Path.Combine(portable,"data"),Path.Combine(portable,"settings.json"));
-            if (args.Contains("--diagnostics")) DiagnosticLog.DirectoryPath = store.DataDirectory;
             ThemeManager.Apply(this, settings.Theme);
             History=new History.CaptureHistory(()=>settings);
+#if WINDOWS
             PropertyChanged+=(_,e)=>{if(e.Property==RequestedThemeVariantProperty&&(tray is not null||windowsTray is not null)){DisposeTray();CreateTray();}};
             CreateTray();
             CompositionRoot.Attach(this,desktop);
+#else
+            Linux.LinuxDesktop.Attach(this,desktop);
+#endif
             desktop.Startup += async (_,_) => await InitializeSettingsAsync();
             desktop.ShutdownRequested += (_,args) => {if(!exiting){args.Cancel=true;Exit();}};
             desktop.Exit += (_, _) => {DisposeTray();ThemeManager.Detach(this);};
@@ -72,7 +79,8 @@ public sealed partial class App : Application
             return;
         }
         settingsReady = true;
-        Loc.Language=settings.Language;DisposeTray();CreateTray();
+        DiagnosticLog.Verbose |= settings.DiagnosticMode;
+        Loc.Language=settings.Language;RefreshTray();
         DiagnosticLog.Write("Portable settings loaded.");
         CapturePanelStyle.ButtonSize=40;ThemeManager.Apply(this,settings.Theme);
         try { SettingsChanged?.Invoke(settings); }
@@ -106,7 +114,7 @@ public sealed partial class App : Application
         window.Show();
     }
 
-    private void RequestCapture()
+    internal void RequestCapture()
     {
         if (settingsReady) CaptureRequested?.Invoke();
         else ReportStatus("Resolve the settings error before capturing.");
@@ -114,26 +122,44 @@ public sealed partial class App : Application
 
     internal bool TryCaptureRegisteredShortcut(string shortcut)=>settingsWindow?.TryCaptureRegisteredShortcut(shortcut)==true;
 
-    private void OpenSettings()
+    internal void OpenSettings()
     {
         if(exiting)return;
         var historyRequested=recordingActive||recordingResultPending;
         if (!settingsReady) { OpenRecovery(status); return; }
         if (settingsWindow is not null) { if(historyRequested)settingsWindow.SelectHistory();settingsWindow.RefreshEditAccess();settingsWindow.Show(); settingsWindow.Activate(); return; }
+        AppSettings displayed=settings with{DiagnosticMode=DiagnosticLog.Verbose};
+#if WINDOWS
         var registration=new ShareVibeX.Platform.Windows.WindowsStartupRegistration(Environment.ProcessPath??Path.Combine(ShareVibeX.Core.IO.PortablePaths.BaseDirectory,"ShareVibeX.exe"));
-        AppSettings displayed;
-        try{displayed=settings with{StartWithWindows=registration.IsEnabled};}
+        try{displayed=displayed with{StartWithWindows=registration.IsEnabled};}
         catch(Exception error){ReportStatus(Loc.F("Cannot read Windows startup preferences: {0}",Loc.T(error.Message)));return;}
+        IRecordingAudioFactory? audio=new WindowsRecordingAudioFactory();
+        Func<bool,Func<Task>,Task> startup=(enabled,persist)=>Startup.StartupSettingsTransaction.SaveAsync(registration,enabled,persist);
+#else
+        IRecordingAudioFactory? audio=new Linux.LinuxRecordingAudio();
+        Func<bool,Func<Task>,Task> startup=(_,persist)=>persist();
+#endif
         settingsWindow = new SettingsWindow(displayed, async proposed =>
         {
+            var persisted=proposed.DiagnosticMode==displayed.DiagnosticMode
+                ? proposed with{DiagnosticMode=settings.DiagnosticMode}
+                : proposed;
             await Startup.SettingsUpdate.SaveAsync(settings,displayed,proposed,
-                value=>SettingsChanged?.Invoke(value),value=>store.SaveAsync(value),
-                (enabled,persist)=>OperatingSystem.IsWindows()?Startup.StartupSettingsTransaction.SaveAsync(registration,enabled,persist):persist());
+                value=>SettingsChanged?.Invoke(value),_=>store.SaveAsync(persisted),
+                startup);
             var languageChanged=settings.Language!=proposed.Language;
-            settings=displayed=proposed;
-            if(languageChanged){Loc.Language=settings.Language;DisposeTray();CreateTray();}
+            settings=persisted;
+            displayed=proposed;
+            DiagnosticLog.Verbose=proposed.DiagnosticMode;
+            if(languageChanged)
+            {
+                Loc.Language=settings.Language;RefreshTray();
+#if !WINDOWS
+                SettingsChanged?.Invoke(settings);
+#endif
+            }
             ReportStatus("Ready to capture");
-        }, theme => ThemeManager.Apply(this, theme),OperatingSystem.IsWindows()?new WindowsRecordingAudioFactory():null,
+        }, theme => ThemeManager.Apply(this, theme),audio,
             history:History,ffmpegPath:()=>Settings.RecordingDefaults.FfmpegPath,canEdit:()=>!recordingActive&&!recordingResultPending);
         if(historyRequested)settingsWindow.SelectHistory();
         settingsWindow.Closed += (_, _) => settingsWindow = null;
@@ -146,6 +172,24 @@ public sealed partial class App : Application
         settingsWindow.Show();
     }
 
+#if !WINDOWS
+    internal Action HideSettingsForCapture()
+    {
+        var window=settingsWindow;
+        if(window?.IsVisible!=true)return ()=>{};
+        window.Hide();
+        return ()=>{if(settingsWindow==window&&!exiting)window.Show();};
+    }
+#endif
+
+    private void RefreshTray()
+    {
+#if WINDOWS
+        DisposeTray();CreateTray();
+#endif
+    }
+
+#if WINDOWS
     private string TrayIconUri => "avares://ShareVibeX.App/Assets/tray-"+(RequestedThemeVariant==Avalonia.Styling.ThemeVariant.Dark?"dark":"light")+".ico";
 
     private void CreateTray()
@@ -160,7 +204,7 @@ public sealed partial class App : Application
         var menu = new NativeMenu();
         var capture = new NativeMenuItem(Loc.T("Capture region"));captureMenu=capture;capture.Click += (_, _) => RequestCapture();
         stopRecordingMenu=new NativeMenuItem(Loc.T("Stop recording")){IsVisible=false};stopRecordingMenu.Click+=async(_,_)=>
-        {try{if(StopRecording is not null)await StopRecording();}catch(Exception error){ReportStatus(error.Message,true);}};
+        {try{if(StopRecording is not null)await StopRecording();}catch(Exception error){DiagnosticLog.Error("Tray recording stop failed: "+error);ReportStatus(error.Message,true);}};
         var options = new NativeMenuItem(Loc.T("Settings")); options.Click += (_, _) => OpenSettings();
         var exit = new NativeMenuItem(Loc.T("Exit")); exit.Click += (_, _) => Exit();
         menu.Items.Add(capture);menu.Items.Add(stopRecordingMenu);menu.Items.Add(options);menu.Items.Add(new NativeMenuItemSeparator());menu.Items.Add(exit);
@@ -211,12 +255,22 @@ public sealed partial class App : Application
         }
         catch(Exception error){ReportStatus(error.Message);}
     }
-    private void DisposeTray(){trayTimer?.Stop();windowsTray?.Dispose();windowsTray=null;tray?.Dispose();tray=null;}
+#endif
+    private void DisposeTray()
+    {
+#if WINDOWS
+        trayTimer?.Stop();windowsTray?.Dispose();windowsTray=null;tray?.Dispose();tray=null;
+#endif
+    }
 
     public void ReportStatus(string message,bool showSettings=false)
     {
-        message=Loc.T(message);status=message;windowsTray?.SetToolTip("ShareVibeX · "+message);
+        message=Loc.T(message);status=message;
+#if WINDOWS
+        windowsTray?.SetToolTip("ShareVibeX · "+message);
         if(tray is not null){var tip="ShareVibeX · "+message;tray.ToolTipText=tip[..Math.Min(127,tip.Length)];}
+#endif
+        StatusChanged?.Invoke(message);
         settingsWindow?.SetStatus(message);
         if(showSettings && settingsReady && !exiting)OpenSettings();
     }
@@ -224,6 +278,7 @@ public sealed partial class App : Application
     public void Exit()
     {
         if (exiting) return;
+#if WINDOWS
         if(recordingActive)
         {
             if(recordingExitDialog is not null){recordingExitDialog.Activate();return;}
@@ -244,6 +299,7 @@ public sealed partial class App : Application
             {window.Close();recordingExitDialog=null;ReportStatus("Use tray Stop recording before Exit; a capture-excluded confirmation window is unavailable.");return;}
             window.Show();return;
         }
+#endif
         CompleteExit();
     }
     public void SetRecordingActive(bool value)
@@ -251,15 +307,19 @@ public sealed partial class App : Application
         var changed=recordingActive!=value;
         recordingActive=value;
         if(changed)settingsWindow?.RefreshEditAccess();
+#if WINDOWS
         if(stopRecordingMenu is not null)stopRecordingMenu.IsVisible=value;
         if(captureMenu is not null)captureMenu.IsEnabled=!value&&!recordingResultPending;
+#endif
     }
     public void SetRecordingResultPending(bool value)
     {
         var changed=recordingResultPending!=value;
         recordingResultPending=value;
         if(changed)settingsWindow?.RefreshEditAccess();
+#if WINDOWS
         if(captureMenu is not null)captureMenu.IsEnabled=!recordingActive&&!value;
+#endif
     }
     private async void CompleteExit()
     {

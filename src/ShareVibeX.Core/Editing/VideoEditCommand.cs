@@ -37,6 +37,6 @@ public static class VideoEditCommand
         FfmpegCommandBuilder.AddEncoding(args,options);FfmpegCommandBuilder.AddAdditionalEncoding(args,options);
         if(hasAudio)args.AddRange(["-map",n==1?"[a0]":"[a]","-c:a",options.AudioEncoder==AudioEncoder.Aac?"aac":"libopus","-b:a",options.AudioBitrateKbps+"k","-ar",options.AudioSampleRate.ToString(CultureInfo.InvariantCulture),"-ac",options.AudioChannels.ToString(CultureInfo.InvariantCulture)]);
         else args.Add("-an");
-        args.AddRange(["-r",edit.FrameRate.ToString(CultureInfo.InvariantCulture)]);FfmpegCommandBuilder.AddContainer(args,options);args.Add(output);return args;
+        FfmpegCommandBuilder.AddFrameRate(args,edit.FrameRate);FfmpegCommandBuilder.AddContainer(args,options);args.Add(output);return args;
     }
 }

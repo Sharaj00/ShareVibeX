@@ -4,8 +4,101 @@ using ShareVibeX.Core.Capture;
 
 namespace ShareVibeX.App.Tests;
 
+[CollectionDefinition("Recording diagnostics", DisableParallelization = true)]
+public sealed class RecordingDiagnosticsCollection;
+
+[Collection("Recording diagnostics")]
 public sealed class RecordingSessionTests : IDisposable
 {
+    [Theory]
+    [InlineData(false, 3, 1, false)]
+    [InlineData(true, 3, 3, false)]
+    [InlineData(true, 2, 3, true)]
+    public async Task InitialStartupRetriesOnlyUntilSuccessOrTheConfiguredLimit(bool retry, int failures, int starts, bool succeeds)
+    {
+        var oldPath = DiagnosticLog.DirectoryPath;
+        DiagnosticLog.DirectoryPath = root;
+        try
+        {
+            var factory = new Factory { StartupFailures = failures };
+            var controller = Create(factory, new());
+            var outcomes = new List<RecordingSessionOutcome>();
+            controller.Finished += outcomes.Add;
+            var start = controller.StartAsync(new(), new(0, 0, 100, 100), new(false, false), retryStartup: retry);
+            if (succeeds)
+            {
+                await start;
+                Assert.Equal(RecordingSessionState.Recording, controller.State);
+                Assert.Empty(outcomes);
+                await controller.CancelAsync();
+            }
+            else
+            {
+                var error = await Assert.ThrowsAsync<IOException>(() => start);
+                Assert.Contains($"startup failure {starts}", error.Message);
+                Assert.True(Assert.Single(outcomes).StartupFailed);
+                Assert.Equal(RecordingSessionState.Failed, controller.State);
+            }
+            Assert.Equal(starts, factory.Starts);
+            Assert.All(factory.FailedProcesses, process => Assert.True(process.Disposed));
+            var log = DiagnosticLog.Read();
+            for (var attempt = 1; attempt <= Math.Min(starts, failures); attempt++)
+            {
+                Assert.Contains($"startup attempt {attempt}/{(retry ? 3 : 1)} failed", log);
+                Assert.Contains($"startup failure {attempt}", log);
+            }
+        }
+        finally { DiagnosticLog.DirectoryPath = oldPath; }
+    }
+
+    [Fact]
+    public async Task CancellationWhileCleaningUpAnAttemptPreventsFurtherStarts()
+    {
+        using var cancel = new CancellationTokenSource();
+        var factory = new Factory { StartupFailures = 3, OnFailedProcessDisposed = cancel.Cancel };
+        var controller = Create(factory, new());
+        var start = controller.StartAsync(new(), new(0, 0, 100, 100), new(false, false), cancel.Token, retryStartup: true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start);
+        Assert.Equal(1, factory.Starts);
+        Assert.Equal(RecordingSessionState.Idle, controller.State);
+        Assert.False(Directory.Exists(controller.Workspace!.DirectoryPath));
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(0, "ended without a stop request")]
+    [InlineData(1, "fixture failure")]
+    public async Task RecordingDiagnosticsAreWrittenWithoutVerboseLogging(int? exitCode, string? expected)
+    {
+        var oldPath=DiagnosticLog.DirectoryPath;
+        var oldVerbose=DiagnosticLog.Verbose;
+        DiagnosticLog.DirectoryPath=root;
+        DiagnosticLog.Verbose=false;
+        try
+        {
+            var factory=new Factory();
+            var controller=Create(factory,new());
+            await controller.StartAsync(new(),new(0,0,100,100),new(false,false));
+            await File.WriteAllTextAsync(factory.Path!,"video");
+            if(exitCode is {} code)factory.Process.ExitSource.TrySetResult(code);
+            else await controller.StopAsync();
+            await controller.Completion!.WaitAsync(TimeSpan.FromSeconds(3));
+
+            var path=Path.Combine(root,"diagnostic.log");
+            if(expected is null)Assert.False(File.Exists(path));
+            else
+            {
+                var log=await File.ReadAllTextAsync(path);
+                Assert.Contains(expected,log);
+                Assert.Contains("100x100",log);
+            }
+        }
+        finally
+        {
+            DiagnosticLog.DirectoryPath=oldPath;
+            DiagnosticLog.Verbose=oldVerbose;
+        }
+    }
     [Theory]
     [InlineData(false)] [InlineData(true)]
     public async Task StopOrCancelDuringCountdownReleasesStartup(bool cancel)
@@ -138,7 +231,18 @@ public sealed class RecordingSessionTests : IDisposable
     private sealed class Factory:IRecordingProcessFactory
     {
         public string? Path;public Process Process=new();public TaskCompletionSource Started=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public IRecordingProcess Start(string executable,IReadOnlyList<string> args){Path=args.Last();Started.TrySetResult();return Process;}
+        public int StartupFailures, Starts;
+        public Action? OnFailedProcessDisposed;
+        public List<Process> FailedProcesses {get;}=[];
+        public IRecordingProcess Start(string executable,IReadOnlyList<string> args)
+        {
+            Path=args.Last();Started.TrySetResult();
+            if(++Starts>StartupFailures)return Process;
+            var failed=new Process{PendingReady=new(),OnDisposed=OnFailedProcessDisposed};
+            failed.PendingReady.SetException(new IOException($"startup failure {Starts}"));
+            FailedProcesses.Add(failed);
+            return failed;
+        }
     }
     private sealed class Process:IRecordingProcess
     {
@@ -147,7 +251,8 @@ public sealed class RecordingSessionTests : IDisposable
         public string Diagnostics=>"fixture failure";public int Stops;public bool Disposed;
         public Task RequestStopAsync(){Stops++;ExitSource.TrySetResult(0);return Task.CompletedTask;}
         public void Kill()=>ExitSource.TrySetResult(-1);
-        public ValueTask DisposeAsync(){Disposed=true;return ValueTask.CompletedTask;}
+        public Action? OnDisposed;
+        public ValueTask DisposeAsync(){Disposed=true;OnDisposed?.Invoke();return ValueTask.CompletedTask;}
     }
     private sealed class Audio:IRecordingAudioFactory
     {

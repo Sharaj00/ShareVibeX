@@ -57,6 +57,8 @@ public sealed class PortableSettingsStore(string dataDirectory,string? settingsP
             throw new InvalidDataException(Loc.T("Completion notification settings are invalid."));
         try { ShareVibeX.Core.Capture.SelectionRules.Validate(settings.SelectionDefaults); }
         catch(ArgumentException error){throw new InvalidDataException(error.Message,error);}
+        try { settings.OcrDefaults.Validate(); }
+        catch(ArgumentException error){throw new InvalidDataException(error.Message,error);}
         try { RecordingValidation.Validate(settings.RecordingDefaults); }
         catch (ArgumentException error) { throw new InvalidDataException(Loc.T("Recording settings are invalid: ") + error.Message, error); }
     }

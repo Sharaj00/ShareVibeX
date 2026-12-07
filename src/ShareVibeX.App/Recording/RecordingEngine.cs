@@ -7,7 +7,8 @@ public sealed class RecordingEngine(ICommandRunner probeRunner, IRecordingProces
     Func<string?, string>? resolve = null, TimeSpan? startTimeout = null, TimeSpan? stopTimeout = null,
     Func<PixelRect,RecordingOptions,WgcVideoSource>? resolveWgc=null,
     Func<PixelRect,MonitorInfo,RecordingOptions,CancellationToken,IMovableRecordingVideo>? openMovableVideo=null,
-    Func<PixelRect,MonitorInfo,RecordingOptions,CancellationToken,IMovableRecordingVideo>? openMovableWgc=null):IRecordingAssembler
+    Func<PixelRect,MonitorInfo,RecordingOptions,CancellationToken,IMovableRecordingVideo>? openMovableWgc=null,
+    Func<PixelRect,RecordingOptions,CancellationToken,IMovableRecordingVideo>? openPlatformVideo=null):IRecordingAssembler
 {
     public bool SupportsLiveAudio=>audio is ILiveRecordingAudioFactory;
     public Task<RecordingResult> AssembleAsync(RecordingOptions options,RecordingWorkspace workspace,IReadOnlyList<RecordingSegment> segments,bool keepAudio,CancellationToken token)=>new RecordingAssembler(processes,resolve).AssembleAsync(options,workspace,segments,keepAudio,token);
@@ -57,7 +58,14 @@ public sealed class RecordingEngine(ICommandRunner probeRunner, IRecordingProces
             }
             WgcVideoSource? wgcSource=null;string? sourceFallback=null;
             var effectiveBackend=CaptureBackend.Gdi;
-            if(!options.UseCustomCommand&&request.CaptureBackend!=CaptureBackend.Gdi&&request.MovableMonitor is {} wgcMonitor&&openMovableWgc is not null)
+            if(openPlatformVideo is not null)
+            {
+                token.ThrowIfCancellationRequested();
+                if(options.UseCustomCommand)throw new NotSupportedException(Loc.T("Linux recording requires the built-in FFmpeg command."));
+                video=openPlatformVideo(request.Region,options,lifetime.Token);
+                effectiveBackend=CaptureBackend.Automatic;
+            }
+            else if(!options.UseCustomCommand&&request.CaptureBackend!=CaptureBackend.Gdi&&request.MovableMonitor is {} wgcMonitor&&openMovableWgc is not null)
             {
                 token.ThrowIfCancellationRequested();
                 try
@@ -114,13 +122,17 @@ public sealed class RecordingEngine(ICommandRunner probeRunner, IRecordingProces
                 }
             }
             token.ThrowIfCancellationRequested();
-            var command=FfmpegCommandBuilder.Build(options,request.Region,request.WithAudio,temporary,input,wgcSource,video?.Arguments);
+            var command=FfmpegCommandBuilder.Build(options,request.Region,request.WithAudio,temporary,input,wgcSource,video?.Arguments,source?.StreamMap??"1:a:0");
+            if(openPlatformVideo is not null)
+            {
+                missing=Missing(capabilities,command.Arguments);
+                if(missing.Count>0)throw new InvalidOperationException(Loc.T("FFmpeg is missing: ")+string.Join(", ",missing));
+            }
             if(startGate is not null)await startGate.WaitAsync(token);
             token.ThrowIfCancellationRequested();
             process=processes.Start(executable,new[]{"-progress","pipe:1","-stats_period","0.2","-nostats","-loglevel","warning"}.Concat(command.Arguments).ToArray());
             run=new RecordingRun(process,source,lifetime,target,temporary,stopTimeout??TimeSpan.FromSeconds(15),command.Width,command.Height,
                 effectiveBackend,sourceFallback,video);
-            _=run.Completion.ContinueWith(_=>Volatile.Write(ref occupied,0),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
             var wait=Task.WhenAny(process.Ready,process.Exit,source?.Completion??Task.Delay(Timeout.Infinite),video?.Completion??Task.Delay(Timeout.Infinite));
             var ready=await wait.WaitAsync(startTimeout??TimeSpan.FromSeconds(12),token);
             token.ThrowIfCancellationRequested();
@@ -140,19 +152,30 @@ public sealed class RecordingEngine(ICommandRunner probeRunner, IRecordingProces
                 throw new IOException(Loc.T("FFmpeg exited before the first video frame. ")+process.Diagnostics);
             }
             token.ThrowIfCancellationRequested();
-            run.AcceptStart();return run;
+            run.AcceptStart();
+            _=run.Completion.ContinueWith(_=>Volatile.Write(ref occupied,0),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+            return run;
         }
         catch(Exception error)
         {
             if(run is not null)
             {
-                run.RejectStart(error.Message);if(error is OperationCanceledException or TimeoutException){try{process!.Kill();}catch(Exception killError){DiagnosticLog.Write("Startup termination failed; continuing cleanup: "+killError.Message);}}var result=await run.StopAsync();
-                var recovery=result.PartialPath is null?"":Loc.T(" Recoverable partial: ")+result.PartialPath;
-                if(error is OperationCanceledException && token.IsCancellationRequested)throw;
-                var message=error.Message.Length>1200?error.Message[..1200]+"…":error.Message;
-                var fallback=request.Options.Encoder is (VideoEncoder.H264Nvenc or VideoEncoder.HevcNvenc or VideoEncoder.H264Qsv or VideoEncoder.HevcQsv or VideoEncoder.H264Amf or VideoEncoder.HevcAmf)&&!request.Options.UseCustomCommand?
-                    Loc.T(" For a software fallback choose H.264 / x264 in Video settings."):"";
-                throw new IOException(Loc.T("Recording could not start: ")+message+fallback+recovery,error);
+                try
+                {
+                    run.RejectStart(error.Message);
+                    if(error is OperationCanceledException or TimeoutException)
+                        try{process!.Kill();}catch(Exception killError){DiagnosticLog.Write("Startup termination failed; continuing cleanup: "+killError.Message);}
+                    var result=await run.StopAsync();
+                    token.ThrowIfCancellationRequested();
+                    var recovery=result.PartialPath is null?"":Loc.T(" Recoverable partial: ")+result.PartialPath;
+                    var fallback=request.Options.Encoder is (VideoEncoder.H264Nvenc or VideoEncoder.HevcNvenc or VideoEncoder.H264Qsv or VideoEncoder.HevcQsv or VideoEncoder.H264Amf or VideoEncoder.HevcAmf)&&!request.Options.UseCustomCommand?
+                        Loc.T(" For a software fallback choose H.264 / x264 in Video settings."):"";
+                    var diagnostics=process!.Diagnostics.Trim();
+                    var message=error.Message.Length>1200?error.Message[..1200]+"…":error.Message;
+                    var detail=diagnostics.Length>0&&!message.Contains(diagnostics,StringComparison.Ordinal)?Environment.NewLine+diagnostics:"";
+                    throw new IOException(Loc.T("Recording could not start: ")+message+fallback+recovery+detail,error);
+                }
+                finally{Volatile.Write(ref occupied,0);}
             }
             lifetime.Cancel();
             try
@@ -174,7 +197,7 @@ public sealed class RecordingEngine(ICommandRunner probeRunner, IRecordingProces
         for(var i=0;i+1<arguments.Count;i++)
         {
             var key=arguments[i];var value=arguments[i+1];
-            if(key=="-f" && value is "gdigrab" or "dshow" or "lavfi" && !capabilities.Inputs.Contains(value))missing.Add(value+Loc.T(" input"));
+            if(key=="-f" && value is "gdigrab" or "dshow" or "lavfi" or "pulse" && !capabilities.Inputs.Contains(value))missing.Add(value+Loc.T(" input"));
             if(key is "-c:v" or "-c:a" && !capabilities.Encoders.Contains(value))missing.Add(value+Loc.T(" encoder"));
             if(key=="-vf")foreach(var part in value.Split(','))
             {
@@ -209,7 +232,7 @@ public sealed class RecordingRun
     public bool IsStopping=>Volatile.Read(ref stopSignalled)!=0;
     public RecordingProgress Progress=>process.Progress;
     public bool CanToggleMicrophone=>audio is ILiveRecordingAudioSource;
-    public bool CanMoveRegion=>video is not null&&!IsStopping&&!process.Exit.IsCompleted;
+    public bool CanMoveRegion=>video?.CanMove==true&&!IsStopping&&!process.Exit.IsCompleted;
     internal void MoveRegion(PixelRect region)=>video!.Move(region);
     public async Task SetMicrophoneEnabledAsync(bool enabled,CancellationToken token)
     {

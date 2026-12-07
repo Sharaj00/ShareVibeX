@@ -2,7 +2,7 @@ using ShareVibeX.Core.Capture;
 
 namespace ShareVibeX.App.Capture;
 
-public enum CaptureInteractionMode { Choosing, EditingScreenshot, Video }
+public enum CaptureInteractionMode { Choosing, EditingScreenshot, Video, Ocr }
 
 public sealed class CaptureModeSession(DesktopLayout layout, Func<CancellationToken, Task<DesktopSnapshot>> capture)
 {
@@ -10,6 +10,12 @@ public sealed class CaptureModeSession(DesktopLayout layout, Func<CancellationTo
     public DesktopSnapshot? Frozen { get; private set; }
     private bool acquiring;
     public void SelectVideo() { RequireChoosing(); Mode = CaptureInteractionMode.Video; }
+    public void SelectOcr() { RequireChoosing(); Mode = CaptureInteractionMode.Ocr; }
+    public Task<DesktopSnapshot> OcrAsync(CancellationToken token)
+    {
+        if(acquiring || Mode != CaptureInteractionMode.Ocr) throw new InvalidOperationException(Loc.T("Choose OCR first."));
+        return FreshAsync(token);
+    }
     public void BackToChoosing()
     {
         if (acquiring || Mode == CaptureInteractionMode.EditingScreenshot) throw new InvalidOperationException(Loc.T("Finish the current screenshot session first."));

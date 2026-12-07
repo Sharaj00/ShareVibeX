@@ -20,13 +20,14 @@ public sealed class DesktopCapturePresentation(App app, IDesktopCapture capture,
     private PixelRect? foregroundBounds;
     private bool exclusiveFullscreen;
     public bool RepeatRequested { get; private set; }
+    public CaptureInteractionMode InitialMode {get;set;}=CaptureInteractionMode.Choosing;
 
     public async Task HideAndWaitAsync(CancellationToken token)
     {
         RepeatRequested = false;pendingNotice=null;pendingPreview=null;feedback?.Block();
         app.History.Current=new(WindowsCaptureApplication.GetName(),DateTime.Now);
         foregroundBounds=WindowsCaptureApplication.GetForegroundBounds();
-        exclusiveFullscreen=WindowsCompletionPlatform.IsExclusiveFullscreenForeground();
+        exclusiveFullscreen=InitialMode==CaptureInteractionMode.Choosing&&WindowsCompletionPlatform.IsExclusiveFullscreenForeground();
         if(exclusiveFullscreen)return;
         var desktop = (IClassicDesktopStyleApplicationLifetime)app.ApplicationLifetime!;
         visibility.Hide(desktop.Windows);
@@ -66,7 +67,7 @@ public sealed class DesktopCapturePresentation(App app, IDesktopCapture capture,
         var fullscreenWindow=foregroundBounds is {} window&&layout.Monitors.Any(m=>window.Intersect(m.Bounds)==m.Bounds);
         return await new SelectionOverlayController(capture,clipboard,app.Settings,
             record:recordStart??(recording is null?null:recording.StartAsync),history:app.History,historyContext:app.History.Current,completed:(saved,path)=>pendingNotice=new(Loc.T(saved?"Screenshot saved":"Screenshot copied"),path,pendingPreview,FileName:ShareVibeX.App.History.CaptureHistory.FileName(app.History.Current,ImageEncoding.Extension(app.Settings.ImageFormat))),previewReady:frame=>{if(app.Settings.CompletionDefaults.ShowNotifications)pendingPreview=ShareVibeX.App.Notifications.CompletionPreview.CreateFrame(frame);})
-            {MicrophoneProbe=MicrophoneProbe,ShowActivated=!fullscreenWindow}.SelectAsync(layout,token);
+            {MicrophoneProbe=MicrophoneProbe,ShowActivated=!fullscreenWindow,InitialMode=InitialMode}.SelectAsync(layout,token);
     }
 
     public Task ShowResultAsync(CaptureSession session, CancellationToken token) => Task.CompletedTask;
